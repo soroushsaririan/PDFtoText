@@ -8,9 +8,6 @@ if ! command -v brew >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> Installing tesseract (OCR engine for printed text/checkboxes)..."
-brew list tesseract >/dev/null 2>&1 || brew install tesseract
-
 PYTHON_BIN="$(command -v python3.11 || true)"
 if [ -z "$PYTHON_BIN" ]; then
   echo "==> Python 3.11 not found, installing via Homebrew..."

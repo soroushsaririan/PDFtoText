@@ -64,3 +64,21 @@ class TestWeekColumn:
 
     def test_a_row_with_no_week_is_blank(self):
         assert run._week_text(None) == ""
+
+
+class TestWriteOrClear:
+    def test_rows_are_written(self, tmp_path):
+        path = tmp_path / "q.csv"
+        run.write_or_clear([{"a": 1}], path)
+        assert path.exists()
+
+    def test_an_emptied_list_removes_last_runs_file(self, tmp_path):
+        # Everything flagged has since been checked; leaving the old file
+        # behind would keep reporting work that is done.
+        path = tmp_path / "q.csv"
+        run.write_or_clear([{"a": 1}], path)
+        run.write_or_clear([], path)
+        assert not path.exists()
+
+    def test_no_rows_and_no_file_is_not_an_error(self, tmp_path):
+        assert run.write_or_clear([], tmp_path / "never.csv") == 0

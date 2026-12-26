@@ -1,7 +1,6 @@
 # macOS. For Linux, use requirements-linux.txt (see setup-linux.sh / README).
 # Python 3.11 recommended (create with: python3.11 -m venv .venv)
 # Install with: ./.venv/bin/pip install -r requirements.txt
-# Also requires the tesseract binary on PATH: brew install tesseract
 # transformers is pinned exactly: newer releases break TrOCR's tokenizer loading,
 # 4.51.3 is the newest version confirmed to support both TrOCR and Qwen2.5-VL.
 
@@ -18,7 +17,6 @@ numpy
 pandas
 reportlab
 python-docx
-pytesseract
 kaggle
 jiwer
 openpyxl

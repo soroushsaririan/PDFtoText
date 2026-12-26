@@ -1,89 +1,15 @@
 import fitz
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import ocr_pipeline as ocr
-
-
-class TestUpscaleForVlm:
-    def test_leaves_tall_enough_crops_unchanged(self):
-        img = Image.new("RGB", (200, 200))
-        out = ocr._upscale_for_vlm(img)
-        assert out.size == (200, 200)
-
-    def test_exactly_at_threshold_is_unchanged(self):
-        img = Image.new("RGB", (100, ocr.VLM_MIN_CROP_HEIGHT))
-        out = ocr._upscale_for_vlm(img)
-        assert out.size == (100, ocr.VLM_MIN_CROP_HEIGHT)
-
-    def test_upscales_short_crops_preserving_aspect_ratio(self):
-        img = Image.new("RGB", (864, 44))
-        out = ocr._upscale_for_vlm(img)
-        assert out.height == ocr.VLM_MIN_CROP_HEIGHT
-        assert out.width == round(864 * ocr.VLM_MIN_CROP_HEIGHT / 44)
-
-    def test_respects_an_explicit_min_height(self):
-        img = Image.new("RGB", (100, 20))
-        out = ocr._upscale_for_vlm(img, min_height=40)
-        assert out.height == 40
-        assert out.width == 200
 
 
 class TestReleaseVlmMemory:
     def test_runs_without_error_regardless_of_device(self):
         # No MPS/CUDA on the test machine is a valid case too -- this must
-        # never raise, since _vlm_read() calls it after every single field.
+        # never raise, since vlm_generate() calls it after every page read.
         ocr._release_vlm_memory()
-
-
-class TestStructuredValue:
-    def test_answer_style_is_passed_through(self):
-        assert ocr.structured_value("7", "pain", "answer") == "7"
-
-    def test_pulls_the_value_field_out_of_a_structured_reply(self):
-        raw = "1. DESCRIPTION: a single digit\n2. VALUE 0-10: 7\n3. CONFIDENCE: high"
-        assert ocr.structured_value(raw, "pain", "discriminative") == "7"
-
-    def test_missing_value_field_gives_none(self):
-        assert ocr.structured_value("I can't tell", "number", "discriminative") is None
-
-
-class TestReadLabelFields:
-    def test_reads_each_found_label_per_plan_and_combines(self, tmp_path, monkeypatch):
-        import field_reader
-
-        page = Image.new("RGB", (1200, 400), "white")
-        monkeypatch.setattr(field_reader, "locate_fields", lambda image, labels: iter([
-            ("Days ran this week:", "days_ran", "number", "number", 1, (100, 200, 300, 230), None, 0),
-        ]))
-        calls = []
-
-        def fake_generate(crop, prompt, budget):
-            calls.append(prompt)
-            return "2. VALUE AS WRITTEN: 4" if len(calls) == 3 else "4"
-
-        # a page with no ink: the ink variant can't be built, so the next crop takes its pass
-        reads = ocr.read_label_fields(page, tmp_path, passes=3, generate=fake_generate)
-        assert len(calls) == 3
-        assert [(r.key, r.value, r.status) for r in reads] == [("days_ran", "4", "agreed")]
-        assert reads[0].readings == [["raised", "answer", "4"], ["label", "answer", "4"],
-                                     ["raised", "discriminative", "4"]]
-        assert (tmp_path / "days_ran_1.png").exists()
-
-    def test_a_failing_read_is_recorded_not_raised(self, tmp_path, monkeypatch):
-        import field_reader
-
-        page = Image.new("RGB", (1200, 400), "white")
-        monkeypatch.setattr(field_reader, "locate_fields", lambda image, labels: iter([
-            ("Days ran this week:", "days_ran", "number", "number", 1, (100, 200, 300, 230), None, 0),
-        ]))
-
-        def broken(crop, prompt, budget):
-            raise RuntimeError("out of memory")
-
-        reads = ocr.read_label_fields(page, tmp_path, passes=1, generate=broken)
-        assert reads[0].status == "illegible"
-        assert reads[0].readings[0][2].startswith("[error")
 
 
 class TestLooksLikePdf:
@@ -144,74 +70,63 @@ class TestRenderFileToImages:
         assert [p.name for p in got] == ["page_01.png", "page_02.png"]
 
 
-class TestUprightLogPage:
-    """VPT003's four Exercise Logs are scanned sideways; upright they read
-    as blank pages. Tesseract is stubbed out so the test is about which
-    turn of the page gets picked, not about OCR."""
+def scripted(*replies):
+    """A generate() that hands back replies in order and records each call."""
+    calls = []
 
-    HEADERS = [
-        ("Exercise", 560, 460), ("Log", 760, 460), ("Day", 586, 657),
-        ("Date", 696, 655), ("Completed", 846, 650), ("Number", 1122, 648),
-        ("What", 1377, 645), ("difficulty", 1737, 640), ("symptoms", 2107, 635),
-    ]
+    def generate(image, prompt, max_new_tokens):
+        calls.append((image.size, prompt))
+        return replies[len(calls) - 1]
 
-    def _words(self, entries):
-        data = {k: [] for k in ("text", "conf", "left", "top", "width", "height",
-                                "block_num", "par_num", "line_num")}
-        for n, (text, x, y) in enumerate(entries):
-            data["text"].append(text)
-            data["conf"].append(95.0)
-            data["left"].append(x)
-            data["top"].append(y)
-            data["width"].append(60)
-            data["height"].append(30)
-            for k in ("block_num", "par_num"):
-                data[k].append(1)
-            data["line_num"].append(n)
-        return data
+    generate.calls = calls
+    return generate
 
-    def _readable_at(self, angle, monkeypatch, extra=()):
-        """Stub tesseract so only `angle` yields a readable table."""
-        landscape = self._words(self.HEADERS + list(extra))
-        blank = self._words([])
 
-        def words(image):
-            return landscape if image.width > image.height else blank
+class TestReadPage:
+    def test_a_weekly_form_is_read_once_per_pass_and_voted(self):
+        gen = scripted("WEEKLY UPRIGHT",
+                       '{"days_ran": "3", "pain_now": "0", "too_difficult": "No"}',
+                       '{"days_ran": "3", "pain_now": "1", "too_difficult": "No"}',
+                       '{"exercise_types": ["Hip Strength"], "cues_list": []}')
+        page = ocr.read_page(Image.new("RGB", (2400, 3000), "white"), "p.png", None, 2, gen)
+        reads = {r.key: r for r in page.field_reads}
+        assert reads["days_ran"].value == "3" and reads["days_ran"].status == "agreed"
+        assert reads["pain_now"].status == "review"
+        assert reads["too_difficult"].value == "No"
+        assert reads["exercise_types"].value == "Hip Strength"
+        first, second = (size for size, _ in gen.calls[1:3])
+        assert max(first) == ocr.PASS_LONG_SIDES[0] and max(second) == ocr.PASS_LONG_SIDES[1]
 
-        monkeypatch.setattr(ocr, "log_page_words", words)
-        return landscape, blank
+    def test_the_filed_form_wins_over_the_classifier(self):
+        gen = scripted("WEEKLY UPRIGHT", '{"age": "34"}', '{"age": "34"}')
+        page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", "intake", 2, gen)
+        assert [r.key for r in page.field_reads] == ["age"]
+        assert "Age (yrs):" in gen.calls[1][1]
 
-    def test_a_sideways_page_is_turned_upright(self, monkeypatch):
-        days = [(str(d), 578, 1008 + (d - 1) * 92) for d in (1, 4, 7)]
-        self._readable_at(270, monkeypatch, days)
-        page = Image.new("RGB", (1836, 2376), "white")
-        upright, data = ocr.upright_log_page(page)
-        assert upright is not None and upright.width > upright.height
-        assert data["text"][0] == "Exercise"
+    def test_a_sideways_log_is_turned_before_it_is_read(self):
+        gen = scripted("LOG RIGHT", '[{"day": 1, "completed": "CHECK", "exercise_count": "6", "running": "3 mi"}]')
+        page = ocr.read_page(Image.new("RGB", (3000, 2000), "white"), "p.png", None, 2, gen)
+        assert page.log_status == "read"
+        assert page.log_summary["days_exercised"] == 1
+        width, height = gen.calls[1][0]
+        assert height > width
 
-    def test_an_upright_page_is_left_alone(self, monkeypatch):
-        days = [(str(d), 578, 1008 + (d - 1) * 92) for d in (1, 4, 7)]
-        self._readable_at(0, monkeypatch, days)
-        page = Image.new("RGB", (2376, 1836), "white")
-        upright, _ = ocr.upright_log_page(page)
-        assert upright is page
+    def test_a_log_with_no_rows_returned_is_left_for_a_person(self):
+        gen = scripted("LOG UPRIGHT", "I cannot read this table.")
+        page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", None, 2, gen)
+        assert page.log_status == "table_not_located"
 
-    def test_a_page_that_is_not_a_log_is_rejected_in_every_turn(self, monkeypatch):
-        monkeypatch.setattr(ocr, "log_page_words", lambda image: self._words([("Participant", 10, 10)]))
-        page = Image.new("RGB", (1836, 2376), "white")
-        assert ocr.upright_log_page(page) == (None, None)
+    def test_participant_id_is_never_kept_from_handwriting(self):
+        gen = scripted("EXIT UPRIGHT", '{"participant_id": "VPT099", "satisfaction": "good"}')
+        page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", "exit", 1, gen)
+        assert [r.key for r in page.field_reads] == ["satisfaction"]
 
-    def test_a_turn_that_locates_the_table_beats_one_that_only_sees_headers(self, monkeypatch):
-        """Without the day numbers a sideways page can still match enough
-        header words to look like a log, so headers alone can't decide."""
-        day_rows = [(str(d), 578, 1008 + (d - 1) * 92) for d in (1, 4, 7)]
-        with_rows = self._words(self.HEADERS + day_rows)
-        headers_only = self._words(self.HEADERS)
+    def test_a_failing_model_call_is_recorded_not_raised(self):
+        def broken(image, prompt, max_new_tokens):
+            if "What is this page" in prompt:
+                return "FINAL UPRIGHT"
+            raise RuntimeError("out of memory")
 
-        def words(image):
-            return with_rows if image.height > image.width else headers_only
-
-        monkeypatch.setattr(ocr, "log_page_words", words)
-        page = Image.new("RGB", (2376, 1836), "white")
-        upright, _ = ocr.upright_log_page(page)
-        assert upright.height > upright.width
+        page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", "final", 1, broken)
+        assert page.field_reads
+        assert all(r.status == "illegible" for r in page.field_reads)

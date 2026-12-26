@@ -34,8 +34,12 @@ BENCH_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BENCH_DIR.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+import consensus  # noqa: E402
+import field_reader  # noqa: E402
 import prompts  # noqa: E402
 from ocr_pipeline import (  # noqa: E402
+    SKIP_HANDWRITTEN_KEYS,
+    TRIMMED_FIELD_KINDS,
     VLM_MAX_NEW_TOKENS,
     VLM_MAX_NEW_TOKENS_DEFAULT,
     VLM_MIN_CROP_HEIGHT,
@@ -46,7 +50,7 @@ from run_prompt_styles import _load_generator  # noqa: E402
 
 SRC_PATH = BENCH_DIR / "real_ground_truth_sample.xlsx"
 
-BLANK_WORDS = {"blank", "(blank)"}
+BLANK_WORDS = {"blank", "(blank)", "[blank]"}
 ILLEGIBLE_WORDS = {"illegible", "(illegible)", "[illegible]"}
 
 # Structured (non-"answer") styles ask for these numbered fields per
@@ -169,6 +173,18 @@ def run_one(df, engine, style, filt, min_height, generate, verbose=True, samples
     for i, row in df.iterrows():
         crop_path = BENCH_DIR / row["crop"]
         crop = Image.open(crop_path).convert("RGB")
+        # Prepare the crop the way a real run does, or the benchmark keeps
+        # measuring a reading path no run takes.
+        if not field_reader.has_ink(crop):
+            results.append(consensus.BLANK_TEXT)
+            extracted.append(consensus.BLANK_TEXT)
+            all_samples.append([consensus.BLANK_TEXT])
+            if verbose:
+                print(f"  {i + 1}/{len(df)}  {row['participant']}/{row['field_key']}: "
+                      f"[blank] (empty crop, not sent to the model)", flush=True)
+            continue
+        if row["field_kind"] in TRIMMED_FIELD_KINDS:
+            crop = field_reader.trim_to_ink(crop)
         crop = _upscale_for_vlm(crop, min_height=min_height)
         crop = apply_filter(crop, filt)
         budget = STRUCTURED_MAX_NEW_TOKENS if style != "answer" else \
@@ -237,6 +253,16 @@ def main():
         return
 
     df = pd.read_excel(SRC_PATH)
+
+    # The pipeline does not send these through the handwriting reader at
+    # all (ocr_pipeline.SKIP_HANDWRITTEN_KEYS), so scoring them measures a
+    # path no run takes and drags the headline down for no one's benefit.
+    not_read = df["field_key"].isin(SKIP_HANDWRITTEN_KEYS)
+    if not_read.any():
+        print(f"Leaving out {not_read.sum()} row(s) the pipeline never reads "
+              f"({', '.join(sorted(SKIP_HANDWRITTEN_KEYS))}).")
+        df = df[~not_read].reset_index(drop=True)
+
     skipped = df["ground_truth"].astype(str).str.strip().str.lower() == "skip"
     if skipped.any():
         # marked by hand as not a real form field (e.g. a printed email)

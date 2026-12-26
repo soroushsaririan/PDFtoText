@@ -66,7 +66,7 @@ def build_variants(df):
     return variants
 
 
-def read_all(df, generate, styles=STYLES):
+def read_all(df, generate, styles=STYLES, checkpoint=None, done=None):
     variants = build_variants(df)
     readings = {f"{v}_{s}": [] for v in field_reader.CROP_VARIANTS for s in styles}
     started = time.time()
@@ -84,6 +84,15 @@ def read_all(df, generate, styles=STYLES):
                 readings[f"{variant}_{style}"].append(extract_value(raw, row.field_kind, style))
         shown = {k: v[-1] for k, v in readings.items()}
         print(f"  {i}/{len(df)} {row.participant}/{row.field_key} gt={row.ground_truth!r}: {shown}", flush=True)
+        # A full pass is an hour of model time; save what is read so far so a
+        # crash or a closed laptop costs minutes rather than the whole run.
+        if checkpoint and i % 25 == 0:
+            partial = df.iloc[:i].copy()
+            for col, values in readings.items():
+                partial[col] = values
+            if done is not None and len(done):
+                partial = pd.concat([done, partial], ignore_index=True)
+            partial.to_excel(checkpoint, index=False)
     print(f"\n{time.time() - started:.0f}s for {len(df)} fields")
     out = df.copy()
     for col, values in readings.items():
@@ -129,6 +138,8 @@ def score(out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--rescore", action="store_true", help="Score the saved readings without running the model.")
+    parser.add_argument("--resume", action="store_true",
+                        help="Carry on from the checkpoint an interrupted run left behind.")
     parser.add_argument("--styles", nargs="+", choices=STYLES, default=list(STYLES),
                         help="Prompt styles to read with (answer alone is several times faster).")
     args = parser.parse_args()
@@ -145,9 +156,22 @@ def main():
         if missing.any():
             print(f"Skipping {missing.sum()} row(s) with no ground_truth yet or marked skip.")
             df = df[~missing].reset_index(drop=True)
-        generate, model_name = _load_mlx_generator()
-        print(f"Model: {model_name}\n")
-        out = read_all(df, generate, args.styles)
+        # A full pass is hours of model time, so a run that was interrupted
+        # picks up from its checkpoint rather than starting the hours again.
+        partial_path = OUT_PATH.with_suffix(".partial.xlsx")
+        done = None
+        if args.resume and partial_path.exists():
+            done = pd.read_excel(partial_path)
+            df = df[~df["crop"].isin(set(done["crop"]))].reset_index(drop=True)
+            print(f"Resuming: {len(done)} field(s) already read, {len(df)} to go.")
+        if len(df) == 0:
+            out = done
+        else:
+            generate, model_name = _load_mlx_generator()
+            print(f"Model: {model_name}\n")
+            out = read_all(df, generate, args.styles, checkpoint=partial_path, done=done)
+            if done is not None and len(done):
+                out = pd.concat([done, out], ignore_index=True)
         out.to_excel(OUT_PATH, index=False)
         print(f"Readings: {OUT_PATH}\n")
     score(out)

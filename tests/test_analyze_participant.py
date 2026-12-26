@@ -159,7 +159,7 @@ class TestDiscoverFiles:
 
 
 class TestAnalyzeParticipantMissedWeeks:
-    def test_missed_week_note_comes_from_the_marker_pdfs_text(self, tmp_path):
+    def test_missed_week_note_comes_from_the_marker_file_name(self, tmp_path):
         d = tmp_path / "VPT020"
         write_pdf(d / "week 1" / "VPT020 No week 1 VPT session.pdf", "Vpt020 No week 1 session")
 
@@ -170,7 +170,7 @@ class TestAnalyzeParticipantMissedWeeks:
         assert len(result["weeks"]) == 1
         wk = result["weeks"][0]
         assert wk["status"] == "missed"
-        assert "No week 1 session" in wk["note"]
+        assert wk["note"] == "Missed: VPT020 No week 1 VPT session"
         assert wk["fields"] is None
 
 

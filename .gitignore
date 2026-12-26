@@ -36,3 +36,6 @@ benchmark/*_crops_*/
 .vscode/
 .idea/
 benchmark/label_sheet.html
+
+# Generated review page -- embeds real participant values and crop paths
+review_sheet*.html

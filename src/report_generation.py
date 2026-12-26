@@ -92,12 +92,12 @@ def render_participant_report(result, keywords_configured):
     if review:
         lines.append("\n## Fields To Verify")
         lines.append(
-            "_The handwriting model read each of these more than once (different crops / prompts) and the "
+            "_The handwriting model read each page more than once (at different sizes) and the "
             "readings didn't agree. The value shown in the tables above is the best guess; check it against "
-            "the crop image or the source PDF._"
+            "the page image or the source PDF._"
         )
         lines.append("")
-        lines.append("| Source | Field | Reported value | Readings | Crop |")
+        lines.append("| Source | Field | Reported value | Readings | Page |")
         lines.append("|---|---|---|---|---|")
         for item in review:
             where = item["source"] if item.get("week") is None else f"{item['source']} (week {item['week']})"

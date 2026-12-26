@@ -3,7 +3,6 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-import fitz
 from docx import Document
 
 import exercise_log as el
@@ -30,8 +29,8 @@ NO_LOG_DIR_RE = re.compile(r"^no\s*vpt\d+", re.I)
 # Printed emails sometimes get filed alongside a week's forms (e.g.
 # "VPT week 2 email communication.pdf"). They carry no form fields, but
 # mention form names like "VPT Weekly Visit (2).pdf" in their attachment
-# lists, which the label-anchored reader would mistake for the printed
-# "Weekly visit" question. Surface them for a person instead of OCRing them.
+# lists, which could be mistaken for the printed "Weekly visit" question.
+# Surface them for a person instead of reading them.
 EMAIL_RE = re.compile(r"\be-?mail\b", re.I)
 
 DOC_EXTS = {".pdf", ".jpg", ".jpeg", ".png"}
@@ -50,18 +49,6 @@ def _read_docx_text(path):
     try:
         doc = Document(str(path))
         return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
-    except Exception as exc:
-        return f"[could not read {path.name}: {exc}]"
-
-
-def _read_pdf_text(path):
-    try:
-        doc = fitz.open(str(path))
-        try:
-            text = "\n".join(page.get_text() for page in doc).strip()
-        finally:
-            doc.close()
-        return text or "[no extractable text]"
     except Exception as exc:
         return f"[could not read {path.name}: {exc}]"
 
@@ -244,14 +231,14 @@ def analyze_participant(participant_dir, image_dir, ocr_cache_dir, keywords, use
         ],
     }
 
-    def ocr_one(path):
+    def ocr_one(path, form=None):
         """Pages of one form file, or no pages at all if it can't be read --
         a single unreadable file is reported under "Files Not Processed"
         rather than ending the whole run."""
         try:
             return run_ocr_on_file(
                 path, image_dir=image_dir, ocr_cache_dir=ocr_cache_dir, use_vlm=use_vlm, force=force, engine=engine,
-                passes=passes,
+                passes=passes, form=form,
             )
         except UnreadableFile as exc:
             rel = path.relative_to(participant_dir)
@@ -284,7 +271,7 @@ def analyze_participant(participant_dir, image_dir, ocr_cache_dir, keywords, use
         return pages
 
     for visit_num, path in files["crf_visits"]:
-        pages = ocr_one(path)
+        pages = ocr_one(path, form="intake" if visit_num == 1 else "final")
         if not pages:
             continue
         text = full_text(pages)
@@ -304,7 +291,7 @@ def analyze_participant(participant_dir, image_dir, ocr_cache_dir, keywords, use
 
     if files["exit_survey"] is not None:
         path = files["exit_survey"]
-        pages = ocr_one(path)
+        pages = ocr_one(path, form="exit")
         if pages:
             text = full_text(pages)
             result["keyword_hits"] += [dict(h, source=path.name) for h in fx.keyword_search(text, keywords)]
@@ -317,7 +304,9 @@ def analyze_participant(participant_dir, image_dir, ocr_cache_dir, keywords, use
         if not wk["files"] and missed_sources:
             note_text = "\n".join(
                 [_read_docx_text(p) for p in wk["notes"]]
-                + [_read_pdf_text(p) for p in wk["missed_markers"]]
+                # A marker PDF says what it is in its file name; nothing
+                # inside it is read.
+                + [f"Missed: {p.stem}" for p in wk["missed_markers"]]
             )
             note_names = ", ".join(p.name for p in missed_sources)
             result["weeks"].append({"week": wk["week"], "status": "missed", "note": note_text, "file": note_names, "fields": None})

@@ -20,16 +20,8 @@ find_python() {
   return 1
 }
 
-echo "==> Installing tesseract..."
 if command -v apt-get >/dev/null 2>&1; then
   sudo apt-get update -qq || echo "    (some apt sources failed to refresh -- continuing with what's cached)"
-  sudo apt-get install -y tesseract-ocr
-elif command -v dnf >/dev/null 2>&1; then
-  sudo dnf install -y tesseract
-else
-  echo "Could not detect apt or dnf on this system."
-  echo "Install tesseract manually with your distro's package manager, then re-run this script."
-  exit 1
 fi
 
 PYTHON_BIN="$(find_python || true)"

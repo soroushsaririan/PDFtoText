@@ -1,9 +1,10 @@
-"""Combine several readings of one handwritten field (different crops,
-different prompt styles) into a single value plus how much to trust it.
+"""Combine several readings of one handwritten field (the same page shown
+to the model at different sizes) into a single value plus how much to
+trust it.
 
-On the 44-field real ground-truth sample, fields where two independent
-readings agreed were right ~88% of the time; fields where they disagreed
-were right ~18% of the time. So agreement is used as the confidence signal:
+With the earlier crop-based reader, fields where two independent readings
+agreed were right ~88% of the time on the hand-checked sample, and fields
+where they disagreed ~18%. So agreement is used as the confidence signal:
 an agreed value is accepted, anything else is kept but flagged for review.
 """
 
@@ -17,6 +18,7 @@ ILLEGIBLE = "illegible"
 
 BLANK = "blank"
 ILLEGIBLE_TEXT = "[illegible]"
+BLANK_TEXT = "[blank]"
 
 _BLANK_WORDS = {"blank", "(blank)", "[blank]", "empty", "none", "n/a", ""}
 _ILLEGIBLE_WORDS = {"illegible", "(illegible)", "[illegible]", "[scratched out]", "unreadable"}

@@ -5,8 +5,6 @@ import consensus
 NOT_DOCUMENTED = "Not documented"
 UNCERTAIN = "Uncertain"
 
-ANSWER_RE = re.compile(r"\[ANSWER:\s*(Yes|No)\]", re.I)
-CHECK_MARK_RE = re.compile(r"[xXkK]{1,2}[\]\)]")
 NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 
 EXERCISE_OPTIONS = [
@@ -20,12 +18,9 @@ CUE_OPTIONS = [
     "Taking breaks when needed",
 ]
 
-# Labels are matched by stripping every non-alphanumeric character and
-# testing for a substring of one printed OCR line (field_reader.label_hits),
-# so each entry below has to be the form's ACTUAL printed wording, on ONE
-# line, and at least 6 characters once normalized. Paraphrasing silently
-# costs the whole field: the label is never located, and every value comes
-# out "Not documented".
+# Each entry is (printed question, key, kind). The printed question is what
+# the model is told to look for on the page (page_reader.form_prompt), so
+# keep it in the form's own wording.
 WEEKLY_LABELS = [
     ("Participant ID:", "participant_id", "text"),
     ("Date:", "date", "text"),
@@ -60,6 +55,12 @@ INTAKE_LABELS = [
     # form itself, so match on the part that is stable.
     ("Injury diagnosis", "injury_diagnosis", "text"),
     ("Current injury location:", "injury_location", "text"),
+    # The intake form asks the same two running-volume questions as the final
+    # visit, giving every participant a baseline to compare against. They were
+    # missing here, so the reader found them, read them, and the extraction
+    # then dropped all 23 of them.
+    ("Total distance running per week?", "distance_per_week", "number"),
+    ("Total minutes of running a week", "running_minutes", "number"),
     ("body pain RIGHT NOW?", "pain_now", "number"),
     ("your USUAL pain level during the last week?", "pain_usual", "number"),
     ("your BEST pain level during the last week?", "pain_best", "number"),
@@ -106,17 +107,9 @@ def _looks_illegible(text):
     return low.startswith("[vlm") or "unavailable:" in low
 
 
-def flatten_lines(pages):
-    out = []
-    for page in pages:
-        for line in page.lines:
-            out.append((line.text, line.engine))
-    return out
-
-
 def _label_reads(pages):
-    """The first legible label-anchored read per field key across pages
-    (falling back to an illegible one). Only the mlx engine produces these."""
+    """The first legible read per field key across pages (falling back to an
+    illegible one)."""
     reads = {}
     for page in pages:
         for read in getattr(page, "field_reads", None) or []:
@@ -134,6 +127,9 @@ def _value_from_read(read, kind):
     if kind == "number":
         m = NUMBER_RE.search(read.value)
         return m.group(0) if m else UNCERTAIN
+    if kind == "yesno":
+        answer = _clean(read.value).lower()
+        return {"yes": "Yes", "no": "No"}.get(answer, UNCERTAIN)
     return _clean(read.value)
 
 
@@ -142,14 +138,14 @@ def _readings_text(read):
 
 
 def field_review(pages, label_set):
-    """{key: entry} for every label-anchored field in label_set whose
-    readings didn't agree -- the value was kept, but a person should check
-    it against the crop."""
+    """{key: entry} for every field in label_set whose readings didn't
+    agree -- the value was kept, but a person should check it against the
+    page."""
     reads = _label_reads(pages)
     review = {}
     for label, key, kind in label_set:
         read = reads.get(key)
-        if read is None or kind == "yesno" or read.status == consensus.AGREED:
+        if read is None or read.status == consensus.AGREED:
             continue
         review[key] = {
             "label": label,
@@ -162,82 +158,30 @@ def field_review(pages, label_set):
 
 
 def extract_fields(pages, label_set):
-    lines = flatten_lines(pages)
     fields = {key: NOT_DOCUMENTED for _, key, _ in label_set}
-    raw_ocr = {key: None for _, key, _ in label_set}
-
-    for i, (text, engine) in enumerate(lines):
-        for label, key, kind in label_set:
-            if not text.startswith(label):
-                continue
-
-            if kind == "yesno":
-                m = ANSWER_RE.search(text)
-                fields[key] = m.group(1) if m else UNCERTAIN
-                continue
-
-            raw_parts = []
-            answer_parts = []
-            j = i + 1
-            while j < len(lines) and lines[j][1].startswith("handwriting"):
-                text_j = lines[j][0]
-                raw_parts.append(text_j)
-                j += 1
-                if text_j == "[scratched out]":
-                    continue
-                answer_parts.append(text_j)
-                if kind == "number":
-                    break
-
-            if raw_parts:
-                raw_ocr[key] = " ".join(raw_parts)
-
-            if not answer_parts:
-                if raw_parts:
-                    fields[key] = UNCERTAIN
-                continue
-
-            if all(_looks_illegible(p) for p in answer_parts):
-                fields[key] = UNCERTAIN
-                continue
-
-            value_text = " ".join(answer_parts)
-            if kind == "number":
-                m = NUMBER_RE.search(value_text)
-                fields[key] = m.group(0) if m else UNCERTAIN
-            else:
-                fields[key] = _clean(value_text)
-
+    raw_reads = {key: None for _, key, _ in label_set}
     reads = _label_reads(pages)
     for label, key, kind in label_set:
         read = reads.get(key)
-        if read is None or kind == "yesno":
+        if read is None:
             continue
         fields[key] = _value_from_read(read, kind)
-        raw_ocr[key] = _readings_text(read)
+        raw_reads[key] = _readings_text(read)
+    return fields, raw_reads
 
-    return fields, raw_ocr
 
-
-def extract_checked_options(pages, options):
-    lines = flatten_lines(pages)
-    checked = []
-    for text, engine in lines:
-        if engine != "printed":
-            continue
-        for opt in options:
-            if opt.lower() not in text.lower():
-                continue
-            prefix = text.lower().split(opt.lower())[0]
-            if CHECK_MARK_RE.search(prefix) or CHECK_MARK_RE.search(text[: text.lower().find(opt.lower())]):
-                checked.append(opt)
-    return checked
+def extract_checked_options(pages, key, options):
+    read = _label_reads(pages).get(key)
+    if read is None or not read.value:
+        return []
+    marked = {m.strip().lower() for m in read.value.split(";")}
+    return [opt for opt in options if opt.lower() in marked]
 
 
 def extract_weekly_record(pages):
     fields, raw = extract_fields(pages, WEEKLY_LABELS)
-    fields["exercise_types"] = extract_checked_options(pages, EXERCISE_OPTIONS) or [NOT_DOCUMENTED]
-    fields["cues_list"] = extract_checked_options(pages, CUE_OPTIONS)
+    fields["exercise_types"] = extract_checked_options(pages, "exercise_types", EXERCISE_OPTIONS) or [NOT_DOCUMENTED]
+    fields["cues_list"] = extract_checked_options(pages, "cues_list", CUE_OPTIONS)
     merge_exercise_log(fields, pages)
     return fields, raw
 

@@ -45,153 +45,73 @@ class TestLooksIllegible:
         assert not fx._looks_illegible(value)
 
 
+def _page(*reads):
+    return SimpleNamespace(field_reads=list(reads))
+
+
+def _agreed(key, value):
+    return SimpleNamespace(key=key, value=value, status=consensus.AGREED, crop_path="/pages/page_01.png",
+                           readings=[["page@1600", "json", value], ["page@1280", "json", value]])
+
+
 class TestExtractFields:
-    def test_absent_label_reports_not_documented(self, page):
-        fields, raw = fx.extract_fields([page()], LABELS)
-        assert fields["participant_id"] == NOT_DOCUMENTED
-        assert raw["participant_id"] is None
+    def test_a_field_the_model_did_not_return_is_not_documented(self):
+        fields, raw = fx.extract_fields([_page()], LABELS)
+        assert fields["days_ran"] == NOT_DOCUMENTED
+        assert raw["days_ran"] is None
 
-    def test_text_field_taken_from_following_handwriting(self, line, page):
-        p = page(
-            line("Participant ID:", "printed"),
-            line("VPT001", "handwriting"),
-        )
-        fields, raw = fx.extract_fields([p], LABELS)
-        assert fields["participant_id"] == "VPT001"
-        assert raw["participant_id"] == "VPT001"
-
-    def test_number_field_pulls_numeric_token_out_of_prose(self, line, page):
-        p = page(
-            line("Days ran this week:", "printed"),
-            line("about 4 days", "handwriting"),
-        )
-        fields, _ = fx.extract_fields([p], LABELS)
-        assert fields["days_ran"] == "4"
-
-    def test_number_field_stops_at_first_handwriting_line(self, line, page):
-        p = page(
-            line("Days ran this week:", "printed"),
-            line("3", "handwriting"),
-            line("5", "handwriting"),
-        )
-        fields, raw = fx.extract_fields([p], LABELS)
+    def test_number_field_pulls_the_number_out_of_prose(self):
+        fields, _ = fx.extract_fields([_page(_agreed("days_ran", "3 days"))], LABELS)
         assert fields["days_ran"] == "3"
-        assert raw["days_ran"] == "3"
 
-    def test_number_field_without_digits_is_uncertain(self, line, page):
-        p = page(
-            line("Days ran this week:", "printed"),
-            line("none", "handwriting"),
-        )
-        fields, _ = fx.extract_fields([p], LABELS)
+    def test_number_field_without_digits_is_uncertain(self):
+        fields, _ = fx.extract_fields([_page(_agreed("days_ran", "some"))], LABELS)
         assert fields["days_ran"] == UNCERTAIN
 
-    def test_yesno_reads_inline_answer_marker(self, line, page):
-        p = page(line("Confident in correct running form?  [ANSWER: Yes]", "printed"))
-        fields, _ = fx.extract_fields([p], LABELS)
-        assert fields["confident_form"] == "Yes"
+    @pytest.mark.parametrize("said, kept", [("Yes", "Yes"), ("no", "No"), ("Yes/No", UNCERTAIN)])
+    def test_yesno_comes_from_the_page_read(self, said, kept):
+        fields, _ = fx.extract_fields([_page(_agreed("confident_form", said))], LABELS)
+        assert fields["confident_form"] == kept
 
-    def test_yesno_without_marker_is_uncertain(self, line, page):
-        p = page(line("Confident in correct running form?", "printed"))
-        fields, _ = fx.extract_fields([p], LABELS)
-        assert fields["confident_form"] == UNCERTAIN
+    def test_unanswered_yesno_is_not_documented(self):
+        fields, _ = fx.extract_fields([_page(_agreed("confident_form", consensus.BLANK))], LABELS)
+        assert fields["confident_form"] == NOT_DOCUMENTED
 
-    def test_illegible_handwriting_is_uncertain_but_kept_in_raw(self, line, page):
-        p = page(
-            line("Participant ID:", "printed"),
-            line("[illegible]", "handwriting"),
-        )
-        fields, raw = fx.extract_fields([p], LABELS)
-        assert fields["participant_id"] == UNCERTAIN
-        assert raw["participant_id"] == "[illegible]"
-
-    def test_scratched_out_value_is_dropped_in_favor_of_rewrite(self, line, page):
-        p = page(
-            line("Participant ID:", "printed"),
-            line("[scratched out]", "handwriting"),
-            line("VPT002", "handwriting"),
-        )
-        fields, raw = fx.extract_fields([p], LABELS)
-        assert fields["participant_id"] == "VPT002"
-        assert raw["participant_id"] == "[scratched out] VPT002"
-
-    def test_engine_error_line_does_not_become_the_field_value(self, line, page):
-        p = page(
-            line("Participant ID:", "printed"),
-            line("[vlm unavailable: out of memory]", "handwriting_error"),
-        )
-        fields, _ = fx.extract_fields([p], LABELS)
-        assert fields["participant_id"] == UNCERTAIN
-
-    def test_notes_field_joins_consecutive_handwriting_lines(self, line, page):
-        p = page(
-            line("Therapist / participant notes:", "printed"),
-            line("felt good", "handwriting"),
-            line("no pain today", "handwriting"),
-        )
-        fields, _ = fx.extract_fields([p], LABELS)
-        assert fields["notes"] == "felt good no pain today"
-
-    def test_label_line_with_no_handwriting_after_it(self, line, page):
-        p = page(
-            line("Participant ID:", "printed"),
-            line("Date: 2026-01-05", "printed"),
-        )
-        fields, raw = fx.extract_fields([p], LABELS)
-        assert fields["participant_id"] == NOT_DOCUMENTED
-        assert raw["participant_id"] is None
+    def test_text_whitespace_is_collapsed(self):
+        fields, _ = fx.extract_fields([_page(_agreed("notes", "felt  fine\n today"))], LABELS)
+        assert fields["notes"] == "felt fine today"
 
 
 class TestExtractCheckedOptions:
-    def test_x_marked_option_is_detected(self, line, page):
-        p = page(
-            line("[X] Hip Strength", "printed"),
-            line("[ ] Core Strength", "printed"),
-        )
-        got = fx.extract_checked_options([p], ["Hip Strength", "Core Strength"])
-        assert got == ["Hip Strength"]
-
-    def test_non_printed_lines_are_ignored(self, line, page):
-        p = page(line("[X] Hip Strength", "handwriting"))
-        assert fx.extract_checked_options([p], ["Hip Strength"]) == []
-
-    def test_unmarked_option_is_excluded(self, line, page):
-        p = page(line("[ ] Stretching", "printed"))
-        assert fx.extract_checked_options([p], ["Stretching"]) == []
-
-    def test_known_limitation_mark_bleeds_across_a_shared_ocr_line(self, line, page):
-        # When Tesseract merges two checkboxes onto one line, the X in front of
-        # the first option also satisfies the second option's prefix test.
-        # This documents current behavior; see the polish notes.
-        p = page(line("[X] Hip Strength [ ] Core Strength", "printed"))
-        got = fx.extract_checked_options([p], ["Hip Strength", "Core Strength"])
+    def test_marked_options_come_back_in_form_order(self):
+        p = _page(_agreed("exercise_types", "Core Strength; Hip Strength"))
+        got = fx.extract_checked_options([p], "exercise_types", ["Hip Strength", "Core Strength", "Stretching"])
         assert got == ["Hip Strength", "Core Strength"]
+
+    def test_no_read_means_nothing_marked(self):
+        assert fx.extract_checked_options([_page()], "exercise_types", ["Hip Strength"]) == []
 
 
 class TestRecordWrappers:
-    def test_weekly_record_attaches_option_lists(self, line, page):
-        p = page(
-            line("Participant ID:", "printed"),
-            line("VPT001", "handwriting"),
-            line("[X] Hip Strength", "printed"),
-        )
+    def test_weekly_record_attaches_option_lists(self):
+        p = _page(_agreed("days_ran", "2"), _agreed("exercise_types", "Hip Strength"),
+                  _agreed("cues_list", ""))
         fields, _ = fx.extract_weekly_record([p])
-        assert fields["participant_id"] == "VPT001"
+        assert fields["days_ran"] == "2"
         assert fields["exercise_types"] == ["Hip Strength"]
         assert fields["cues_list"] == []
 
-    def test_weekly_record_defaults_exercise_types_when_none_checked(self, page):
-        fields, _ = fx.extract_weekly_record([page()])
+    def test_weekly_record_defaults_exercise_types_when_none_checked(self):
+        fields, _ = fx.extract_weekly_record([_page()])
         assert fields["exercise_types"] == [NOT_DOCUMENTED]
 
-    def test_intake_final_exit_wrappers_return_their_label_keys(self, page):
+    def test_intake_final_exit_wrappers_return_their_label_keys(self):
         for extractor, expected_key in (
             (fx.extract_intake_record, "injury_diagnosis"),
             (fx.extract_final_record, "days_exercised"),
             (fx.extract_exit_record, "would_recommend"),
         ):
-            fields, _ = extractor([page()])
-            assert expected_key in fields
+            fields, _ = extractor([_page()])
             assert fields[expected_key] == NOT_DOCUMENTED
 
 
@@ -230,9 +150,8 @@ def _read(key, value, status, readings=None):
                            readings=readings or [["raised", "answer", value]])
 
 
-class TestLabelAnchoredReads:
-    """The mlx engine attaches field_reads to each page; those win over the
-    line-based reading for every non yes/no field."""
+class TestPageReads:
+    """Every field comes from the field_reads page_reader attaches to a page."""
 
     def _page(self, *reads, lines=()):
         return SimpleNamespace(lines=list(lines), field_reads=list(reads))
@@ -253,12 +172,6 @@ class TestLabelAnchoredReads:
         fields, _ = fx.extract_fields([p], LABELS)
         assert fields["notes"] == NOT_DOCUMENTED
 
-    def test_yesno_still_comes_from_the_circled_answer(self, line):
-        p = self._page(_read("confident_form", "No", consensus.AGREED),
-                       lines=[line("Confident in correct running form? Yes No  [ANSWER: Yes]")])
-        fields, _ = fx.extract_fields([p], LABELS)
-        assert fields["confident_form"] == "Yes"
-
     def test_legible_read_on_a_later_page_beats_an_illegible_one(self):
         first = self._page(_read("days_ran", "[illegible]", consensus.ILLEGIBLE))
         second = self._page(_read("days_ran", "4", consensus.AGREED))
@@ -276,9 +189,3 @@ class TestLabelAnchoredReads:
         assert review["participant_id"]["value"] == "VPT012"
         assert review["participant_id"]["readings"] == "raised/answer: VPT012; raised/discriminative: VPT002"
         assert review["participant_id"]["crop"] == "/crops/participant_id.png"
-
-    def test_pages_without_field_reads_behave_as_before(self, line, page):
-        p = page(line("Days ran this week:"), line("3", engine="handwriting"))
-        fields, _ = fx.extract_fields([p], LABELS)
-        assert fields["days_ran"] == "3"
-        assert fx.field_review([p], LABELS) == {}

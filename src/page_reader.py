@@ -1,0 +1,195 @@
+"""Read a form page by showing the model the whole page.
+
+There is no OCR text layer and no label search in front of the model: it
+sees the page exactly as scanned and returns every field the form asks for
+in one JSON reply. That removes the stage where Tesseract had to find each
+printed label before anything could be read -- a stage whose own misreads
+(an "i" read as "j", a label split over two lines) silently lost the field
+-- and it costs one model call per page instead of two per field.
+
+PDF pages are rasterised, not converted to text: the local model takes
+pixels, and the scans have no text layer to convert anyway.
+"""
+
+import json
+import re
+
+from PIL import Image
+
+import consensus
+import field_extraction as fx
+
+# Long side the page is shown at. The model's vision tokens grow with area,
+# and above this the handwriting gains no legibility on these scans.
+PAGE_LONG_SIDE = 1600
+
+FORM_LABELS = {
+    "weekly": fx.WEEKLY_LABELS,
+    "intake": fx.INTAKE_LABELS,
+    "final": fx.FINAL_LABELS,
+    "exit": fx.EXIT_LABELS,
+}
+
+PAGE_KINDS = ("weekly", "intake", "final", "exit", "log", "other")
+
+LOG_COLUMNS = ("completed", "exercise_count", "running")
+
+FORM_MAX_TOKENS = 700
+LOG_MAX_TOKENS = 900
+CLASSIFY_MAX_TOKENS = 24
+
+ROTATIONS = {"upright": 0, "right": 90, "left": 270, "upside_down": 180}
+
+
+def field_kind(key, kind):
+    return "pain" if key.startswith("pain_") else kind
+
+
+def shown_size(image, long_side=PAGE_LONG_SIDE):
+    w, h = image.size
+    scale = long_side / max(w, h)
+    if scale >= 1:
+        return image
+    return image.resize((round(w * scale), round(h * scale)), Image.LANCZOS)
+
+
+_KIND_RULES = {
+    "number": "the number written, digits only",
+    "pain": "the number 0-10 written or circled on the pain scale",
+    "text": "the handwritten words, copied exactly",
+    "yesno": 'whichever of the printed "Yes" / "No" is circled, ticked or underlined',
+}
+
+
+def form_prompt(form):
+    lines = []
+    for label, key, kind in FORM_LABELS[form]:
+        if key in ("participant_id",):
+            continue
+        fk = field_kind(key, kind)
+        lines.append(f'- "{key}": printed question "{label}" -> {_KIND_RULES[fk]}')
+    keys = ", ".join(f'"{k}"' for _, k, _ in FORM_LABELS[form] if k != "participant_id")
+    return (
+        "This is one page of a printed clinical form that was filled in by hand.\n"
+        "For each field below that appears on THIS page, report what was written by hand "
+        "next to the printed question.\n\n"
+        + "\n".join(lines)
+        + "\n\nRules:\n"
+        "- Use \"[blank]\" if the question is on this page but nothing was written or marked for it.\n"
+        "- Use \"[illegible]\" only if something is written but you cannot read it.\n"
+        "- For Yes/No questions both words are printed on the form; only a mark made by hand counts.\n"
+        "- Leave out any field whose printed question is not on this page.\n"
+        "- Do not guess from other answers; report only what is on the page.\n\n"
+        f"Reply with one JSON object using only these keys: {keys}. No other text."
+    )
+
+
+LOG_PROMPT = (
+    "This page is a weekly Exercise Log: a table with one row per day (Day 1 to Day 7).\n"
+    "For each day row, report what was handwritten in three columns:\n"
+    '- "completed": the "Completed the exercise as prescribed" box -> "CHECK" for a tick, '
+    '"X" for a cross, "[blank]" if empty\n'
+    '- "exercise_count": the "Number of exercises" column -> the number written, or "[blank]"\n'
+    '- "running": the "Participation in Running & other" column -> copy exactly what is written, '
+    'including distances and times, or "[blank]"\n'
+    'Use "[illegible]" only for writing you cannot read.\n\n'
+    'Reply with a JSON list of 7 objects: {"day": 1, "completed": ..., "exercise_count": ..., '
+    '"running": ...}. No other text.'
+)
+
+CLASSIFY_PROMPT = (
+    "What is this page? Answer with two words separated by a space.\n"
+    "First word, the document: WEEKLY (weekly physical therapy session form), INTAKE (CRF visit 1 form), "
+    "FINAL (final CRF visit form), EXIT (exit survey), LOG (exercise log table with Day 1-7 rows), "
+    "or OTHER.\n"
+    "Second word, how the printed text is turned: UPRIGHT, RIGHT (rotated 90 degrees clockwise), "
+    "LEFT (rotated 90 degrees counter-clockwise) or UPSIDE_DOWN."
+)
+
+
+def _json_from(text):
+    """The first JSON object or list in a model reply, tolerating a code fence."""
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    # Whichever bracket opens first is the outer value: a list of rows
+    # starts with "[" and holds "{"s that must not be taken on their own.
+    pairs = sorted((("{", "}"), ("[", "]")), key=lambda p: (text.find(p[0]) == -1, text.find(p[0])))
+    for opener, closer in pairs:
+        start, end = text.find(opener), text.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                return json.loads(text[start:end + 1])
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def classify_page(image, generate):
+    """(page kind, degrees to rotate the image so its text is upright)."""
+    reply = generate(shown_size(image, 1000), CLASSIFY_PROMPT, CLASSIFY_MAX_TOKENS).upper()
+    words = re.findall(r"[A-Z_]+", reply)
+    kind = next((w.lower() for w in words if w.lower() in PAGE_KINDS), "other")
+    turn = next((ROTATIONS[w.lower()] for w in words if w.lower() in ROTATIONS), 0)
+    return kind, turn
+
+
+def read_form_page(image, form, generate, long_side=PAGE_LONG_SIDE):
+    """({key: reply text} for the fields of `form` the model found on this
+    page, the raw reply)."""
+    reply = generate(shown_size(image, long_side), form_prompt(form), FORM_MAX_TOKENS)
+    parsed = _json_from(reply)
+    if not isinstance(parsed, dict):
+        return {}, reply
+    known = {key for _, key, _ in FORM_LABELS[form]}
+    return {k: "" if v is None else str(v) for k, v in parsed.items() if k in known}, reply
+
+
+CHECKLISTS = {
+    "exercise_types": fx.EXERCISE_OPTIONS,
+    "cues_list": fx.CUE_OPTIONS,
+}
+
+CHECKLIST_PROMPT = (
+    "This page of a weekly physical therapy form has printed checklists with a box beside each option.\n"
+    + "\n".join(f'- "{key}": options {", ".join(opts)}' for key, opts in CHECKLISTS.items())
+    + "\nFor each checklist, list only the options whose box was marked by hand (tick, cross, fill or circle). "
+    "Use an empty list if none are marked or the checklist is not on this page.\n"
+    'Reply with one JSON object: {"exercise_types": [...], "cues_list": [...]}. No other text.'
+)
+
+
+def read_checklists(image, generate):
+    """{checklist key: [options marked]}, options spelled as the form prints them."""
+    parsed = _json_from(generate(shown_size(image), CHECKLIST_PROMPT, 200))
+    if not isinstance(parsed, dict):
+        return {}
+    out = {}
+    for key, options in CHECKLISTS.items():
+        said = parsed.get(key) or []
+        said = {re.sub(r"[^a-z]", "", str(s).lower()) for s in said} if isinstance(said, list) else set()
+        out[key] = [opt for opt in options if re.sub(r"[^a-z]", "", opt.lower()) in said]
+    return out
+
+
+def read_log_page(image, generate):
+    """Day rows in exercise_log's shape, or [] if the reply wasn't a table."""
+    reply = generate(shown_size(image), LOG_PROMPT, LOG_MAX_TOKENS)
+    parsed = _json_from(reply)
+    if isinstance(parsed, dict):
+        parsed = next((v for v in parsed.values() if isinstance(v, list)), None)
+    if not isinstance(parsed, list):
+        return [], reply
+    days = []
+    for row in parsed:
+        if not isinstance(row, dict):
+            continue
+        try:
+            day = int(re.search(r"\d+", str(row.get("day"))).group(0))
+        except (AttributeError, ValueError):
+            continue
+        entry = {"day": day}
+        for col in LOG_COLUMNS:
+            value = str(row.get(col, "")).strip()
+            if consensus.canonical(value) not in (consensus.BLANK, None):
+                entry[col] = value
+        days.append(entry)
+    return days, reply
