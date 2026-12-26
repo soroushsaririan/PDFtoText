@@ -66,14 +66,42 @@ _KIND_RULES = {
 YESNO_ONLY = '- A Yes/No field is answered with exactly "Yes" or "No"; ignore any words written beside it.\n'
 
 
-def form_prompt(form):
+# Which questions each page of a form prints. Asked for a question that is
+# not on the page, the model answers it anyway -- on page 1 of a CRF it gave
+# four pain scores and a therapist note that exist nowhere on that page --
+# so each page is asked only its own. Taken from where the printed labels
+# were found across all 509 study pages; a page not listed has no
+# questions (CRF pages 2 and 4) and is not read.
+_WEEKLY_P1 = ("date", "weekly_visit", "tester", "days_exercised", "exercises_per_session", "too_difficult",
+              "confident_form", "cues_used", "days_ran", "mileage", "running_minutes", "other_exercise",
+              "pain_now", "pain_usual", "pain_best", "pain_worst")
+PAGE_FIELDS = {
+    "intake": {1: ("tester", "age", "distance_per_week", "running_minutes"),
+               3: ("injury_diagnosis", "injury_location", "pain_now", "pain_usual", "pain_best", "pain_worst")},
+    "final": {1: ("age", "distance_per_week", "running_minutes"),
+              3: ("days_exercised", "exercises_per_session", "too_difficult", "confident_form",
+                  "pain_now", "pain_usual", "pain_best", "pain_worst", "notes"),
+              4: ("notes",)},
+    # The worst-pain question falls on page 1 or page 2 depending on how the
+    # form printed (12 and 26 of 38 files).
+    "weekly": {1: _WEEKLY_P1, 2: ("pain_worst", "notes")},
+    "exit": {1: ("satisfaction", "would_recommend", "comments"),
+             2: ("satisfaction", "would_recommend", "comments")},
+}
+
+
+def page_fields(form, page_number):
+    """The (label, key, kind) entries printed on this page of this form."""
+    keys = PAGE_FIELDS[form].get(page_number, ())
+    return [entry for entry in FORM_LABELS[form] if entry[1] in keys]
+
+
+def form_prompt(form, page_number=1):
     lines = []
-    for label, key, kind in FORM_LABELS[form]:
-        if key in ("participant_id",):
-            continue
+    for label, key, kind in page_fields(form, page_number):
         fk = field_kind(key, kind)
         lines.append(f'- "{key}": printed question "{label}" -> {_KIND_RULES[fk]}')
-    keys = ", ".join(f'"{k}"' for _, k, _ in FORM_LABELS[form] if k != "participant_id")
+    keys = ", ".join(f'"{k}"' for _, k, _ in page_fields(form, page_number))
     return (
         "This is one page of a printed clinical form that was filled in by hand.\n"
         "For each field below that appears on THIS page, report what was written by hand "
@@ -138,14 +166,16 @@ def classify_page(image, generate):
     return kind, turn
 
 
-def read_form_page(image, form, generate, long_side=PAGE_LONG_SIDE):
-    """({key: reply text} for the fields of `form` the model found on this
-    page, the raw reply)."""
-    reply = generate(shown_size(image, long_side), form_prompt(form), FORM_MAX_TOKENS)
+def read_form_page(image, form, generate, long_side=PAGE_LONG_SIDE, page_number=1):
+    """({key: reply text} for the fields printed on this page of `form`,
+    the raw reply). A page with no questions is not sent to the model."""
+    if not page_fields(form, page_number):
+        return {}, ""
+    reply = generate(shown_size(image, long_side), form_prompt(form, page_number), FORM_MAX_TOKENS)
     parsed = _json_from(reply)
     if not isinstance(parsed, dict):
         return {}, reply
-    known = {key for _, key, _ in FORM_LABELS[form]}
+    known = {key for _, key, _ in page_fields(form, page_number)}
     return {k: "" if v is None else str(v) for k, v in parsed.items() if k in known}, reply
 
 

@@ -70,7 +70,7 @@ def main():
         images = op.render_file_to_images(source, render_root / f"{participant}_{source.stem}")
         image = Image.open(images[int(page) - 1]).convert("RGB")
         start = time.time()
-        values, reply = pr.read_form_page(image, form, op.mlx_generate)
+        values, reply = pr.read_form_page(image, form, op.mlx_generate, page_number=int(page))
         for idx in rows.index:
             gt.at[idx, "result"] = values.get(gt.at[idx, "field_key"], NOT_RETURNED)
             gt.at[idx, "page_reply"] = reply

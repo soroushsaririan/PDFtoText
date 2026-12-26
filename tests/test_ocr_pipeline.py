@@ -130,3 +130,14 @@ class TestReadPage:
         page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", "final", 1, broken)
         assert page.field_reads
         assert all(r.status == "illegible" for r in page.field_reads)
+
+    def test_a_crf_page_with_no_questions_is_not_sent_to_the_model(self):
+        gen = scripted()
+        page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", "intake", 1, gen, page_number=2)
+        assert page.field_reads == [] and gen.calls == []
+
+    def test_a_page_is_asked_only_its_own_questions(self):
+        gen = scripted("INTAKE UPRIGHT", '{"age": "34", "pain_now": "2"}')
+        page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", "intake", 1, gen, page_number=1)
+        assert [r.key for r in page.field_reads] == ["age"]
+        assert "pain" not in gen.calls[1][1].lower()

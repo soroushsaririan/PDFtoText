@@ -30,7 +30,7 @@ HANDWRITING_ENGINES = ("mlx", "vlm")
 
 # Bump when page_reader's prompts or page sizes change, so cached pages
 # are read again.
-PAGE_READER_REVISION = 2
+PAGE_READER_REVISION = 3
 
 RENDER_ZOOM = 3.0
 
@@ -239,15 +239,19 @@ def _clean(text):
     return re.sub(r"\s+", " ", str(text).strip().strip("\"'"))
 
 
-def read_form_fields(image, form, passes, generate, page_path=""):
-    """FieldReads for every field of `form` the model found on this page,
-    one reading per pass, combined by consensus.decide."""
-    kinds = {key: page_reader.field_kind(key, kind) for _, key, kind in page_reader.FORM_LABELS[form]}
-    labels = {key: label for label, key, _ in page_reader.FORM_LABELS[form]}
+def read_form_fields(image, form, passes, generate, page_path="", page_number=1):
+    """FieldReads for the fields printed on this page of `form`, one
+    reading per pass, combined by consensus.decide."""
+    on_page = page_reader.page_fields(form, page_number)
+    if not on_page:
+        return []
+    kinds = {key: page_reader.field_kind(key, kind) for _, key, kind in on_page}
+    labels = {key: label for label, key, _ in on_page}
     per_pass = []
     for long_side in PASS_LONG_SIDES[:max(1, passes)]:
         try:
-            values, _ = page_reader.read_form_page(image, form, generate, long_side=long_side)
+            values, _ = page_reader.read_form_page(image, form, generate, long_side=long_side,
+                                                   page_number=page_number)
         except Exception as exc:
             values = {key: f"[error: {exc}]" for key in kinds}
         per_pass.append((long_side, values))
@@ -262,7 +266,7 @@ def read_form_fields(image, form, passes, generate, page_path=""):
         decision = consensus.decide([r[2] for r in readings], field_kind=kinds[key])
         reads.append(FieldRead(key=key, label=labels[key], occurrence=1, value=decision.value,
                                status=decision.status, readings=readings, crop_path=str(page_path)))
-    if form == "weekly":
+    if form == "weekly" and page_number in (1, 2):
         try:
             checked = page_reader.read_checklists(image, generate)
         except Exception:
@@ -290,8 +294,10 @@ def _page_from_cache(p):
                       log_status=p.get("log_status", ""))
 
 
-def read_page(image, img_path, form, passes, generate):
+def read_page(image, img_path, form, passes, generate, page_number=1):
     """One page: decide what it is and which way up, then read it whole."""
+    if form and not page_reader.page_fields(form, page_number):
+        return PageResult(page_number=page_number, image_path=str(img_path), page_kind="no questions")
     kind, turn = page_reader.classify_page(image, generate)
     if turn:
         # PIL turns counter-clockwise; a page whose text runs clockwise
@@ -308,7 +314,8 @@ def read_page(image, img_path, form, passes, generate):
     # classifier only decides between a weekly session form and a log.
     use_form = form or (kind if kind in page_reader.FORM_LABELS else None)
     if use_form:
-        page.field_reads = read_form_fields(image, use_form, passes, generate, page_path=img_path)
+        page.field_reads = read_form_fields(image, use_form, passes, generate, page_path=img_path,
+                                            page_number=page_number)
     return page
 
 
@@ -336,7 +343,7 @@ def run_ocr_on_file(file_path, image_dir, ocr_cache_dir, use_vlm=True, force=Fal
     generate = GENERATORS[engine]
     pages = []
     for i, img_path in enumerate(image_paths, start=1):
-        page = read_page(Image.open(img_path).convert("RGB"), img_path, form, passes, generate)
+        page = read_page(Image.open(img_path).convert("RGB"), img_path, form, passes, generate, page_number=i)
         page.page_number = i
         pages.append(page)
 
