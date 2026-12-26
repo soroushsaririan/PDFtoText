@@ -60,6 +60,11 @@ _KIND_RULES = {
     "yesno": 'whichever of the printed "Yes" / "No" is circled, ticked or underlined',
 }
 
+# Some Yes/No questions also have a line to say what ("Did you participate
+# in any other exercise?"). Without this the model copied that line into
+# the answer instead of giving Yes.
+YESNO_ONLY = '- A Yes/No field is answered with exactly "Yes" or "No"; ignore any words written beside it.\n'
+
 
 def form_prompt(form):
     lines = []
@@ -78,6 +83,7 @@ def form_prompt(form):
         "- Use \"[blank]\" if the question is on this page but nothing was written or marked for it.\n"
         "- Use \"[illegible]\" only if something is written but you cannot read it.\n"
         "- For Yes/No questions both words are printed on the form; only a mark made by hand counts.\n"
+        + YESNO_ONLY +
         "- Leave out any field whose printed question is not on this page.\n"
         "- Do not guess from other answers; report only what is on the page.\n\n"
         f"Reply with one JSON object using only these keys: {keys}. No other text."

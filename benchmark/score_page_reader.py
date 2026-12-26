@@ -40,6 +40,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", required=True)
     ap.add_argument("--out", default=str(OUT_PATH))
+    ap.add_argument("--kind", help="only pages holding at least one field of this kind, e.g. yesno")
     args = ap.parse_args()
 
     gt = pd.read_excel(GT_PATH)
@@ -56,6 +57,8 @@ def main():
     gt["page_reply"] = gt["page_reply"].astype(object)
 
     groups = list(gt.groupby(["participant", "pdf", "page", "form_type"], sort=False))
+    if args.kind:
+        groups = [(k, rows) for k, rows in groups if (rows.field_kind == args.kind).any()]
     render_root = Path(tempfile.mkdtemp(prefix="page_reader_"))
     for n, ((participant, pdf, page, form), rows) in enumerate(groups, 1):
         if (pdf, int(page)) in finished:

@@ -30,7 +30,7 @@ HANDWRITING_ENGINES = ("mlx", "vlm")
 
 # Bump when page_reader's prompts or page sizes change, so cached pages
 # are read again.
-PAGE_READER_REVISION = 1
+PAGE_READER_REVISION = 2
 
 RENDER_ZOOM = 3.0
 
