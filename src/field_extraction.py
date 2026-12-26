@@ -140,12 +140,18 @@ def _readings_text(read):
 def field_review(pages, label_set):
     """{key: entry} for every field in label_set whose readings didn't
     agree -- the value was kept, but a person should check it against the
-    page."""
+    page.
+
+    A single read (--passes 1) has nothing to disagree with, so only the
+    fields it could not read at all are listed.
+    """
     reads = _label_reads(pages)
     review = {}
     for label, key, kind in label_set:
         read = reads.get(key)
         if read is None or read.status == consensus.AGREED:
+            continue
+        if len(read.readings) < 2 and read.status != consensus.ILLEGIBLE:
             continue
         review[key] = {
             "label": label,

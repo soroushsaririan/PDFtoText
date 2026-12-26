@@ -189,3 +189,17 @@ class TestPageReads:
         assert review["participant_id"]["value"] == "VPT012"
         assert review["participant_id"]["readings"] == "raised/answer: VPT012; raised/discriminative: VPT002"
         assert review["participant_id"]["crop"] == "/crops/participant_id.png"
+
+
+class TestSingleReadReview:
+    def _single(self, key, value, status):
+        return SimpleNamespace(key=key, value=value, status=status, crop_path="/pages/page_01.png",
+                               readings=[["page@1600", "json", value]])
+
+    def test_a_single_read_is_not_queued_for_lack_of_a_second(self):
+        p = SimpleNamespace(field_reads=[self._single("days_ran", "3", consensus.REVIEW)])
+        assert fx.field_review([p], LABELS) == {}
+
+    def test_a_single_read_the_model_could_not_read_is_queued(self):
+        p = SimpleNamespace(field_reads=[self._single("days_ran", "[illegible]", consensus.ILLEGIBLE)])
+        assert list(fx.field_review([p], LABELS)) == ["days_ran"]
