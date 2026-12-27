@@ -203,3 +203,27 @@ class TestSingleReadReview:
     def test_a_single_read_the_model_could_not_read_is_queued(self):
         p = SimpleNamespace(field_reads=[self._single("days_ran", "[illegible]", consensus.ILLEGIBLE)])
         assert list(fx.field_review([p], LABELS)) == ["days_ran"]
+
+
+class TestPrintedEcho:
+    def test_exercise_table_headings_dropped(self):
+        got = fx.strip_printed("Taking breaks when needed Week 5 Exercise Performance Exercise Form Correct? "
+                               "Observations made by PT Hip Strength Yes SLS add weights Foot Strength Yes")
+        assert got == "SLS add weights"
+
+    def test_question_only_is_empty(self):
+        assert fx.strip_printed("Overall summary / therapist notes:") == ""
+
+    def test_exercise_words_in_a_real_note_kept(self):
+        assert fx.strip_printed("Stretching daily, Other runs fine") == "Stretching daily, Other runs fine"
+
+    def test_echo_on_earlier_page_gives_way_to_real_note(self):
+        pages = [SimpleNamespace(field_reads=[_read("notes", "Overall summary / therapist notes:", consensus.REVIEW)]),
+                 SimpleNamespace(field_reads=[_read("notes", "referral made", consensus.REVIEW)])]
+        fields, _ = fx.extract_final_record(pages)
+        assert fields["notes"] == "referral made"
+
+    def test_echo_only_note_is_not_documented(self):
+        pages = [SimpleNamespace(field_reads=[_read("notes", "Final Visit", consensus.REVIEW)])]
+        fields, _ = fx.extract_final_record(pages)
+        assert fields["notes"] == NOT_DOCUMENTED

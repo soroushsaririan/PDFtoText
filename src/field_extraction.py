@@ -107,14 +107,47 @@ def _looks_illegible(text):
     return low.startswith("[vlm") or "unavailable:" in low
 
 
+# Free-text answers on the later CRF pages sit under printed text the model
+# sometimes copies along with the handwriting: the question itself, the last
+# running cue on the page before, and the exercise table ("Week 5 Exercise
+# Performance ... Hip Strength Yes No"). Only the handwriting is the answer.
+FREE_TEXT_KEYS = {"notes", "comments"}
+_TABLE_ROWS = "|".join(re.escape(o) for o in EXERCISE_OPTIONS + ["Neuromuscular", "Control"])
+PRINTED_ECHO_RE = re.compile(
+    r"Overall summary\s*/\s*therapist notes:?|Therapist\s*/\s*participant notes:?|Additional comments:?"
+    r"|Week \d+ Exercise Performance|Exercise\s+Form Correct\?|Form Correct\?|Observations made by PT"
+    r"|Final Visit"
+    r"|" + "|".join(re.escape(c) for c in CUE_OPTIONS)
+    # a table row: the exercise followed by its printed Yes / No
+    + r"|\b(?:" + _TABLE_ROWS + r")(?:\s+(?:" + _TABLE_ROWS + r"))?(?:\s+(?:Yes|No)\b)+",
+    re.I)
+# the exercise names as a bare printed list, nothing else
+PRINTED_LIST_RE = re.compile(r"^(?:\s*(?:" + _TABLE_ROWS + r")\s*,?)+$", re.I)
+
+
+def strip_printed(text):
+    """A free-text answer with the form's own printed words taken out."""
+    text = PRINTED_ECHO_RE.sub(" ", text)
+    if PRINTED_LIST_RE.match(text):
+        return ""
+    return _clean(re.sub(r"^[\s,.;:/-]+|[\s,;:/-]+$", "", _clean(text)))
+
+
+def _echo_only(read):
+    return read.key in FREE_TEXT_KEYS and read.value not in (consensus.BLANK, "") \
+        and not strip_printed(read.value)
+
+
 def _label_reads(pages):
     """The first legible read per field key across pages (falling back to an
-    illegible one)."""
+    illegible one). A free-text read that is only printed form text counts
+    as no answer, so a real one on a later page is kept."""
     reads = {}
     for page in pages:
         for read in getattr(page, "field_reads", None) or []:
             current = reads.get(read.key)
-            if current is None or (current.status == consensus.ILLEGIBLE and read.status != consensus.ILLEGIBLE):
+            weak = current is not None and (current.status == consensus.ILLEGIBLE or _echo_only(current))
+            if current is None or (weak and read.status != consensus.ILLEGIBLE and not _echo_only(read)):
                 reads[read.key] = read
     return reads
 
@@ -124,6 +157,11 @@ def _value_from_read(read, kind):
         return UNCERTAIN
     if read.value == consensus.BLANK:
         return NOT_DOCUMENTED
+    if read.key in FREE_TEXT_KEYS:
+        text = strip_printed(read.value)
+        if text.lower() in ("", "blank", "[blank]"):
+            return NOT_DOCUMENTED
+        return UNCERTAIN if _looks_illegible(text) else text
     if kind == "number":
         m = NUMBER_RE.search(read.value)
         return m.group(0) if m else UNCERTAIN
