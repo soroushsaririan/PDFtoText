@@ -96,10 +96,9 @@ def build(scored_path):
         "",
         f"**{hits} of {n} read correctly -- {hits / n:.0%}** (95% CI {lo:.0f}-{hi:.0f}%).",
         "",
-        "This is one read per field. The pipeline itself reads every field twice "
-        "and flags the two reads against each other, so the number a person "
-        "actually has to trust is the accuracy of the fields where both reads "
-        "agreed -- measured separately.",
+        "This is one read per field, which is also how the full run reads "
+        "(--passes 1). With --passes 2 or more the reads are compared and "
+        "disagreements go to a person.",
         "",
         "## By field",
         "",
