@@ -134,6 +134,22 @@ LOG_PROMPT = (
     '"running": ...}. No other text.'
 )
 
+# Asked only when LOG_PROMPT gets nothing back. LOG_PROMPT turns away any
+# page without all seven days, so a table split over two pages (Day 1-4,
+# then Day 5-7) was read as no table at all. Asking every page this way
+# instead scored 17/21 on the hand-checked log key against LOG_PROMPT's 19/21.
+PARTIAL_LOG_PROMPT = LOG_PROMPT.replace(
+    "This page should be a weekly Exercise Log: a table with one row per day (Day 1 to Day 7).\n",
+    "This page should be a weekly Exercise Log: a table with one row per day. The table is often split "
+    "over two pages, so this page may show only some of the days (for example Day 1-4, or Day 5-7).\n",
+).replace(
+    "If the page has no Day 1-7 table (directions, a notes page, a cover page), reply [].\n\n"
+    'Otherwise reply with a JSON list of 7 objects:',
+    "If the page has no day rows at all (directions, a notes page, a cover page), reply [].\n\n"
+    "Otherwise reply with a JSON list with one object for each day row on this page:",
+)
+assert PARTIAL_LOG_PROMPT.count("split") == 1 and "each day row" in PARTIAL_LOG_PROMPT
+
 CLASSIFY_PROMPT = (
     "What is this page? Answer with two words separated by a space.\n"
     "First word, the document: WEEKLY (weekly physical therapy session form), INTAKE (CRF visit 1 form), "
@@ -211,7 +227,13 @@ def read_checklists(image, generate):
 
 def read_log_page(image, generate):
     """Day rows in exercise_log's shape, or [] if the reply wasn't a table."""
-    reply = generate(shown_size(image), LOG_PROMPT, LOG_MAX_TOKENS)
+    days, reply = _log_rows(generate(shown_size(image), LOG_PROMPT, LOG_MAX_TOKENS))
+    if not days:
+        days, reply = _log_rows(generate(shown_size(image), PARTIAL_LOG_PROMPT, LOG_MAX_TOKENS))
+    return days, reply
+
+
+def _log_rows(reply):
     parsed = _json_from(reply)
     if isinstance(parsed, dict):
         parsed = next((v for v in parsed.values() if isinstance(v, list)), None)

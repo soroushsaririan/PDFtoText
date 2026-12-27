@@ -112,9 +112,16 @@ class TestReadPage:
         assert height > width
 
     def test_a_log_with_no_rows_returned_is_left_for_a_person(self):
-        gen = scripted("LOG UPRIGHT", "I cannot read this table.")
+        gen = scripted("LOG UPRIGHT", "I cannot read this table.", "[]")
         page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", None, 2, gen)
         assert page.log_status == "table_not_located"
+
+    def test_half_a_table_turned_away_is_asked_for_again(self):
+        gen = scripted("LOG UPRIGHT", "[]",
+                       '[{"day": 5, "completed": "Yes", "exercise_count": "5", "running": "6 mile run"}]')
+        page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", None, 2, gen)
+        assert page.log_status == "read"
+        assert [d["day"] for d in page.log_days] == [5]
 
     def test_participant_id_is_never_kept_from_handwriting(self):
         gen = scripted("EXIT UPRIGHT", '{"participant_id": "VPT099", "satisfaction": "good"}')

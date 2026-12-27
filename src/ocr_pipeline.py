@@ -33,7 +33,7 @@ HANDWRITING_ENGINES = ("mlx", "vlm")
 PAGE_READER_REVISION = 3
 # Bumped when only the Exercise Log reading changes: cached files then
 # re-read just their log pages and keep their form reads.
-LOG_READER_REVISION = 2
+LOG_READER_REVISION = 3
 
 RENDER_ZOOM = 3.0
 
@@ -338,12 +338,19 @@ def run_ocr_on_file(file_path, image_dir, ocr_cache_dir, use_vlm=True, force=Fal
     if cache_path.exists() and not force:
         cached = json.loads(cache_path.read_text())
         pages = [_page_from_cache(p) for p in cached["pages"]]
-        stale = cached.get("log_revision", 1) != LOG_READER_REVISION and any(p.page_kind == "log" for p in pages)
-        if not (stale and use_vlm):
+        cached_revision = cached.get("log_revision", 1)
+        # Revision 3 only added a second prompt for pages revision 2 read
+        # nothing from; reading is greedy, so every other page would come
+        # back the same.
+        if cached_revision == 2:
+            stale_pages = [p.log_status == "table_not_located" for p in pages]
+        else:
+            stale_pages = [p.page_kind == "log" for p in pages]
+        if cached_revision == LOG_READER_REVISION or not any(stale_pages) or not use_vlm:
             return pages
         generate = GENERATORS[engine]
         for i, page in enumerate(pages):
-            if page.page_kind == "log":
+            if stale_pages[i]:
                 pages[i] = read_page(Image.open(page.image_path).convert("RGB"), page.image_path, form, passes,
                                      generate, page_number=page.page_number)
                 pages[i].page_number = page.page_number
