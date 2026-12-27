@@ -141,3 +141,34 @@ class TestReadPage:
         page = ocr.read_page(Image.new("RGB", (800, 1000), "white"), "p.png", "intake", 1, gen, page_number=1)
         assert [r.key for r in page.field_reads] == ["age"]
         assert "pain" not in gen.calls[1][1].lower()
+
+
+class TestLogRevision:
+    """A change to log reading re-reads only the log pages of a cached file."""
+
+    def _file(self, tmp_path):
+        pdf = tmp_path / "VPT099 Exercise Log Week 1.pdf"
+        doc = fitz.open()
+        doc.new_page(width=300, height=200)
+        doc.new_page(width=300, height=200)
+        doc.save(pdf)
+        return pdf
+
+    def test_only_log_pages_are_read_again(self, tmp_path, monkeypatch):
+        pdf = self._file(tmp_path)
+        first = scripted("WEEKLY UPRIGHT", '{"days_ran": "3"}', '{}',
+                         "LOG UPRIGHT", '[{"day": 1, "completed": "X"}]')
+        monkeypatch.setitem(ocr.GENERATORS, "mlx", first)
+        ocr.run_ocr_on_file(pdf, tmp_path / "img", tmp_path / "cache", passes=1)
+        monkeypatch.setattr(ocr, "LOG_READER_REVISION", ocr.LOG_READER_REVISION + 1)
+        again = scripted("LOG UPRIGHT", '[{"day": 1, "completed": "Y"}]')
+        monkeypatch.setitem(ocr.GENERATORS, "mlx", again)
+        pages = ocr.run_ocr_on_file(pdf, tmp_path / "img", tmp_path / "cache", passes=1)
+        assert len(again.calls) == 2
+        assert pages[0].field_reads[0].value == "3"
+        assert pages[1].log_summary["days_exercised"] == 1
+        # and the rewritten cache is current: a third load reads nothing
+        none = scripted()
+        monkeypatch.setitem(ocr.GENERATORS, "mlx", none)
+        ocr.run_ocr_on_file(pdf, tmp_path / "img", tmp_path / "cache", passes=1)
+        assert none.calls == []

@@ -119,15 +119,18 @@ def form_prompt(form, page_number=1):
 
 
 LOG_PROMPT = (
-    "This page is a weekly Exercise Log: a table with one row per day (Day 1 to Day 7).\n"
-    "For each day row, report what was handwritten in three columns:\n"
-    '- "completed": the "Completed the exercise as prescribed" box -> "CHECK" for a tick, '
-    '"X" for a cross, "[blank]" if empty\n'
-    '- "exercise_count": the "Number of exercises" column -> the number written, or "[blank]"\n'
+    "This page should be a weekly Exercise Log: a table with one row per day (Day 1 to Day 7).\n"
+    "Read each day row straight across, staying on that row. For each day, copy what is written in three "
+    "columns:\n"
+    '- "completed": the "Completed the exercise as prescribed" column (the mark may sit in the narrow box '
+    'just right of it) -> exactly as written, e.g. "Y", "N", "yes", "no", "X", or "CHECK" for a tick\n'
+    '- "exercise_count": the "Number of exercises completed" column -> the number written in THIS row\n'
     '- "running": the "Participation in Running & other" column -> copy exactly what is written, '
-    'including distances and times, or "[blank]"\n'
-    'Use "[illegible]" only for writing you cannot read.\n\n'
-    'Reply with a JSON list of 7 objects: {"day": 1, "completed": ..., "exercise_count": ..., '
+    "including distances and times\n"
+    'Many cells are empty: use "[blank]" for an empty cell, and never repeat a value from another row. '
+    'Use "[illegible]" only for writing you cannot read.\n'
+    "If the page has no Day 1-7 table (directions, a notes page, a cover page), reply [].\n\n"
+    'Otherwise reply with a JSON list of 7 objects: {"day": 1, "completed": ..., "exercise_count": ..., '
     '"running": ...}. No other text.'
 )
 
@@ -135,7 +138,7 @@ CLASSIFY_PROMPT = (
     "What is this page? Answer with two words separated by a space.\n"
     "First word, the document: WEEKLY (weekly physical therapy session form), INTAKE (CRF visit 1 form), "
     "FINAL (final CRF visit form), EXIT (exit survey), LOG (exercise log table with Day 1-7 rows), "
-    "or OTHER.\n"
+    "or OTHER (anything else, including a page of directions or a notes page with no table).\n"
     "Second word, how the printed text is turned: UPRIGHT, RIGHT (rotated 90 degrees clockwise), "
     "LEFT (rotated 90 degrees counter-clockwise) or UPSIDE_DOWN."
 )

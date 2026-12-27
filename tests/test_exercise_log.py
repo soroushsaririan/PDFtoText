@@ -187,3 +187,10 @@ class TestDistanceWrittenNextToRun:
 
     def test_minutes_are_not_read_as_miles(self):
         assert el.parse_miles("20 minutes running") is None
+
+
+class TestBareYesNo:
+    def test_y_and_n(self):
+        import exercise_log as el
+        assert el.completed_day("Y") is True
+        assert el.completed_day(" n ") is False

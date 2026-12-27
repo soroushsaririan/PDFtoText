@@ -14,8 +14,9 @@ DAYS = range(1, 8)
 
 MILES_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:mi\b|mile)", re.I)
 BARE_NUMBER_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*$")
-DONE_RE = re.compile(r"check|tick|yes|done|✓|✔", re.I)
-NOT_DONE_RE = re.compile(r"^\s*(x|×|cross|no|blank|none|-+)\s*$", re.I)
+# Participants mark the column with a tick, "yes", or a bare Y / N.
+DONE_RE = re.compile(r"check|tick|yes|done|✓|✔|^\s*y\s*$", re.I)
+NOT_DONE_RE = re.compile(r"^\s*(x|×|cross|no|n|blank|none|-+)\s*$", re.I)
 RAN_RE = re.compile(r"\b(ran|run|jog)", re.I)
 # "5 run", "8.5 run, 15 bike", "6run", "4.2 mile run" -- a distance written
 # immediately before the word for the activity, which is how most of the

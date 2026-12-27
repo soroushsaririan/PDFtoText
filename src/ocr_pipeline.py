@@ -31,6 +31,9 @@ HANDWRITING_ENGINES = ("mlx", "vlm")
 # Bump when page_reader's prompts or page sizes change, so cached pages
 # are read again.
 PAGE_READER_REVISION = 3
+# Bumped when only the Exercise Log reading changes: cached files then
+# re-read just their log pages and keep their form reads.
+LOG_READER_REVISION = 2
 
 RENDER_ZOOM = 3.0
 
@@ -334,7 +337,18 @@ def run_ocr_on_file(file_path, image_dir, ocr_cache_dir, use_vlm=True, force=Fal
 
     if cache_path.exists() and not force:
         cached = json.loads(cache_path.read_text())
-        return [_page_from_cache(p) for p in cached["pages"]]
+        pages = [_page_from_cache(p) for p in cached["pages"]]
+        stale = cached.get("log_revision", 1) != LOG_READER_REVISION and any(p.page_kind == "log" for p in pages)
+        if not (stale and use_vlm):
+            return pages
+        generate = GENERATORS[engine]
+        for i, page in enumerate(pages):
+            if page.page_kind == "log":
+                pages[i] = read_page(Image.open(page.image_path).convert("RGB"), page.image_path, form, passes,
+                                     generate, page_number=page.page_number)
+                pages[i].page_number = page.page_number
+        _write_cache(cache_path, file_path, engine, pages)
+        return pages
 
     image_paths = render_file_to_images(file_path, Path(image_dir) / file_path.stem)
     if not use_vlm:
@@ -346,11 +360,16 @@ def run_ocr_on_file(file_path, image_dir, ocr_cache_dir, use_vlm=True, force=Fal
         page = read_page(Image.open(img_path).convert("RGB"), img_path, form, passes, generate, page_number=i)
         page.page_number = i
         pages.append(page)
+    _write_cache(cache_path, file_path, engine, pages)
+    return pages
 
+
+def _write_cache(cache_path, file_path, engine, pages):
     serializable = {
         "source": str(file_path),
         "engine": engine,
         "model": _engine_model_name(engine),
+        "log_revision": LOG_READER_REVISION,
         "pages": [
             {
                 "page_number": p.page_number,
@@ -365,7 +384,6 @@ def run_ocr_on_file(file_path, image_dir, ocr_cache_dir, use_vlm=True, force=Fal
         ],
     }
     cache_path.write_text(json.dumps(serializable, indent=2))
-    return pages
 
 
 def full_text(pages):
