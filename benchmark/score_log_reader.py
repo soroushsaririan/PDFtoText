@@ -27,6 +27,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pages-dir", required=True)
     ap.add_argument("--key", default=str(BENCH_DIR / "log_ground_truth.json"))
+    ap.add_argument("--out", default=str(BENCH_DIR / "log_scores.json"))
     args = ap.parse_args()
     pages = json.loads(Path(args.key).read_text())["pages"]
     hits = total = 0
@@ -45,6 +46,7 @@ def main():
             print(f"{entry['image']}: {key} want {want.get(key)} got {got.get(key)} {'' if ok else 'WRONG'}")
         print("   ", page.log_days)
     print(f"\n{hits}/{total} totals right")
+    Path(args.out).write_text(json.dumps({"pages": len(pages), "hits": hits, "total": total}))
 
 
 if __name__ == "__main__":

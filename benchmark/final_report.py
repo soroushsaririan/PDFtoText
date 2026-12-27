@@ -9,6 +9,7 @@ Every number is read from a file: the study figures from the run's
 progress_metrics.csv, the accuracy figures from the scored sheets.
 """
 import argparse
+import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -100,8 +101,13 @@ def accuracy_section(story, st, new, old):
         f"{declined_new}.", st["body"]))
 
 
-def limitations_section(story, st, new):
+def limitations_section(story, st, new, log_scores):
     story.append(Paragraph("3. Known limitations", st["h"]))
+    log_note = ("Weekly totals (days exercised, exercises per session, days ran, mileage) were checked by hand "
+                f"on {log_scores['pages']} log pages, typed, handwritten, sideways and a directions page: "
+                f"{log_scores['hits']} of {log_scores['total']} match. Rows are sometimes read one line off; "
+                "totals mostly survive that, but a single day's entry should not be trusted alone. The "
+                "page-type and rotation call has no ground truth beyond these pages.")
     blank_yn = new[(new._truth == "<blank>") & (new.field_kind == "yesno")]
     answered = int((~blank_yn._got.isin({"<blank>", "<illegible>"})).sum())
     items = [
@@ -112,9 +118,8 @@ def limitations_section(story, st, new):
         ("Free text is the weakest kind.",
          "Most misses are tester initials (\"ssh\" read as \"ssl\") and small spacing or punctuation "
          "differences; meaning is usually kept."),
-        ("Exercise Log reading and page sorting are not scored.",
-         "There is no hand-checked ground truth for the Exercise Log rows or for the page-type and "
-         "rotation call. They were spot-checked against the scans, not measured."),
+        ("Exercise Log reading is checked on a small sample only.",
+         log_note),
         ("Running minutes are mostly missing.",
          "Participants write distance, not duration, on the Exercise Log. This is the form, not the reader."),
         ("Accuracy was measured on single reads.",
@@ -133,6 +138,7 @@ def main():
     ap.add_argument("--scored", required=True)
     ap.add_argument("--baseline", required=True)
     ap.add_argument("--pdf", required=True)
+    ap.add_argument("--log-scores", default=str(BENCH_DIR / "log_scores.json"))
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -144,7 +150,7 @@ def main():
              Paragraph(f"Virtual PT study, {len(metrics)} participants · {date.today():%B %d, %Y}", st["sub"])]
     method_section(story, st)
     accuracy_section(story, st, new, old)
-    limitations_section(story, st, new)
+    limitations_section(story, st, new, json.loads(Path(args.log_scores).read_text()))
     story.append(PageBreak())
     study_section(story, st, metrics)
     participants_section(story, st, metrics)
