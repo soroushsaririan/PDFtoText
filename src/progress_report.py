@@ -135,6 +135,7 @@ def load(out_dir):
         "weekly": weekly,
         "visits": read("visits.csv"),
         "unread": read("unread_logs.csv"),
+        "log_days": read("exercise_log_days.csv"),
         "review": read("review_queue.csv"),
     }
 
@@ -162,10 +163,15 @@ def participant_metrics(pid, data):
         "weeks_missed": int((mine["status"] == "missed").sum()) if len(mine) else 0,
     }
 
+    # unread_logs.csv lists pages, and most of them are a log's directions
+    # or notes page with no table on it. A week only lacks log data when
+    # none of its pages gave a row.
+    row["weeks_log_unread"] = 0
     if not data["unread"].empty:
-        row["weeks_log_unread"] = int((data["unread"]["participant_id"] == pid).sum())
-    else:
-        row["weeks_log_unread"] = 0
+        log_days = data["log_days"]
+        weeks_read = set(log_days[log_days["participant_id"] == pid]["week"]) if not log_days.empty else set()
+        weeks_unread = set(data["unread"][data["unread"]["participant_id"] == pid]["week"])
+        row["weeks_log_unread"] = len(weeks_unread - weeks_read)
 
     if not data["review"].empty:
         row["fields_flagged"] = int((data["review"]["participant_id"] == pid).sum())
@@ -237,7 +243,7 @@ def render_participant(pid, metrics, data):
     lines += [
         f"{metrics['weeks_completed']} of {metrics['weeks_recorded']} recorded weeks completed"
         + (f", {metrics['weeks_missed']} missed" if metrics["weeks_missed"] else "")
-        + (f", {metrics['weeks_log_unread']} Exercise Log page(s) not machine-read"
+        + (f", {metrics['weeks_log_unread']} Exercise Log week(s) with no row read"
            if metrics["weeks_log_unread"] else ""),
         "",
         "## Week by week",
@@ -352,7 +358,7 @@ def render_study(frame, data):
         lines += [f"| No intake visit on file | {len(no_intake)} | {', '.join(no_intake) or '-'} |",
                   f"| No final visit on file | {len(no_final)} | {', '.join(no_final) or '-'} |"]
     lines += [f"| Weeks recorded as missed | {int(frame['weeks_missed'].sum())} | - |",
-              f"| Exercise Log pages not machine-read | {int(frame['weeks_log_unread'].sum())} | "
+              f"| Exercise Log weeks with no row read | {int(frame['weeks_log_unread'].sum())} | "
               f"{', '.join(frame[frame['weeks_log_unread'] > 0]['participant_id']) or '-'} |",
               f"| Fields awaiting review | {int(frame['fields_flagged'].sum())} | - |"]
 

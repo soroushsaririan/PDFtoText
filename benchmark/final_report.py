@@ -21,6 +21,7 @@ from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer
 
 BENCH_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BENCH_DIR))
+sys.path.insert(0, str(BENCH_DIR.parent / "src"))
 
 from accuracy_report import classify, normalize, wilson  # noqa: E402
 from make_summary_pdf import (coverage_section, participants_section, study_section,  # noqa: E402
@@ -54,8 +55,10 @@ def method_section(story, st):
         "A first short call says what the page is (session form, CRF visit, exit survey, Exercise Log, "
         "or something else) and which way up it is, so sideways scans are turned before reading. The "
         "page is then asked only the questions printed on it, and the model answers them all in one "
-        "JSON reply. Exercise Log pages are read row by row, Day 1 to Day 7, and summed into weekly "
-        "totals. Values a person has already checked by hand (review_resolved.csv) always override "
+        "JSON reply. Exercise Log pages are read row by row and summed into weekly totals; many logs "
+        "run the table over two pages (Day 1-4, then Day 5-7), and a page the first log prompt returns "
+        "nothing for is asked again for whatever day rows it holds. Walking and hiking written in the "
+        "running column are not counted as running. Values a person has already checked by hand (review_resolved.csv) always override "
         "the model.", st["body"]))
     story.append(Paragraph(
         "This replaced an earlier design where Tesseract OCR found each printed question, the answer "
@@ -101,13 +104,38 @@ def accuracy_section(story, st, new, old):
         f"{declined_new}.", st["body"]))
 
 
-def limitations_section(story, st, new, log_scores):
+LOG_KEYS = ("days_exercised", "exercises_per_session", "days_ran", "mileage")
+
+
+def log_key_in_run(out_dir, key_path):
+    """(hits, total) for the hand-checked log key, scored on the rows the run
+    itself read and kept in its cache rather than on a separate read."""
+    import exercise_log
+    rows = {}
+    for f in (Path(out_dir) / "ocr_cache").glob("*.json"):
+        for page in json.loads(f.read_text())["pages"]:
+            rows[page["image_path"].split("rendered_pages/")[-1]] = page.get("log_days") or []
+    hits = total = 0
+    for entry in json.loads(Path(key_path).read_text())["pages"]:
+        got = exercise_log.summarize(rows.get(entry["image"]) or []) if rows.get(entry["image"]) else {}
+        want = entry["summary"]
+        if not want:
+            hits, total = hits + (not got), total + 1
+            continue
+        hits += sum(got.get(k) == want.get(k) for k in LOG_KEYS)
+        total += len(LOG_KEYS)
+    return hits, total
+
+
+def limitations_section(story, st, new, log_scores, run_hits, run_total):
     story.append(Paragraph("3. Known limitations", st["h"]))
     log_note = ("Weekly totals (days exercised, exercises per session, days ran, mileage) were checked by hand "
                 f"on {log_scores['pages']} log pages, typed, handwritten, sideways and a directions page: "
-                f"{log_scores['hits']} of {log_scores['total']} match. Rows are sometimes read one line off; "
-                "totals mostly survive that, but a single day's entry should not be trusted alone. The "
-                "page-type and rotation call has no ground truth beyond these pages.")
+                f"{log_scores['hits']} of {log_scores['total']} match when the pages are read on their own, "
+                f"{run_hits} of {run_total} on the rows the study run kept. Rows are sometimes read one line "
+                "off, and an empty \"number of exercises\" cell is sometimes filled by counting the exercise "
+                "types listed beside it; totals mostly survive, but a single day's entry should not be trusted "
+                "alone. The page-type and rotation call has no ground truth beyond these pages.")
     blank_yn = new[(new._truth == "<blank>") & (new.field_kind == "yesno")]
     answered = int((~blank_yn._got.isin({"<blank>", "<illegible>"})).sum())
     items = [
@@ -139,6 +167,7 @@ def main():
     ap.add_argument("--baseline", required=True)
     ap.add_argument("--pdf", required=True)
     ap.add_argument("--log-scores", default=str(BENCH_DIR / "log_scores.json"))
+    ap.add_argument("--log-key", default=str(BENCH_DIR / "log_ground_truth.json"))
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -150,7 +179,8 @@ def main():
              Paragraph(f"Virtual PT study, {len(metrics)} participants · {date.today():%B %d, %Y}", st["sub"])]
     method_section(story, st)
     accuracy_section(story, st, new, old)
-    limitations_section(story, st, new, json.loads(Path(args.log_scores).read_text()))
+    run_hits, run_total = log_key_in_run(out_dir, args.log_key)
+    limitations_section(story, st, new, json.loads(Path(args.log_scores).read_text()), run_hits, run_total)
     story.append(PageBreak())
     study_section(story, st, metrics)
     participants_section(story, st, metrics)

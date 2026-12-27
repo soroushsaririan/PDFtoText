@@ -160,3 +160,15 @@ class TestRendering:
         row = pr.participant_metrics("VPT001", data)
         assert row["fields_flagged"] == 2
         assert "2 field(s) are in review_queue.csv" in pr.render_participant("VPT001", row, data)
+
+
+def test_a_log_week_counts_as_unread_only_when_no_page_gave_a_row(tmp_path):
+    run = write_run(tmp_path, WEEKLY, unread=[
+        {"participant_id": "VPT001", "week": 1, "source": "log1.pdf", "page": "p1.png"},
+        {"participant_id": "VPT001", "week": 2, "source": "log2.pdf", "page": "p1.png"},
+        {"participant_id": "VPT001", "week": 2, "source": "log2.pdf", "page": "p3.png"},
+    ])
+    pd.DataFrame([{"participant_id": "VPT001", "week": 1, "day": 1, "completed": "Y"}]).to_csv(
+        run / "exercise_log_days.csv", index=False)
+    data = pr.load(run)
+    assert pr.participant_metrics("VPT001", data)["weeks_log_unread"] == 1

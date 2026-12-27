@@ -153,7 +153,7 @@ def coverage_section(story, st, metrics):
     rows = [["Gap", "Count", "Who"]]
     rows.append(["No final visit on file", str(len(no_final)), ", ".join(no_final) or "-"])
     rows.append(["Weeks recorded as missed", str(int(metrics.weeks_missed.sum())), "-"])
-    rows.append(["Exercise Log pages not machine-read",
+    rows.append(["Exercise Log weeks with no row read",
                  str(int(metrics.weeks_log_unread.sum())),
                  ", ".join(metrics[metrics.weeks_log_unread > 0].participant_id) or "-"])
     rows.append(["Fields awaiting human review", str(int(metrics.fields_flagged.sum())), "-"])
