@@ -194,3 +194,19 @@ class TestBareYesNo:
         import exercise_log as el
         assert el.completed_day("Y") is True
         assert el.completed_day(" n ") is False
+
+
+class TestWalkingIsNotRunning:
+    def test_a_walk_alone_is_not_a_run(self):
+        for cell in ("5 miles walking", "6 hike", "Walk-1.5 mile", "walks 4 minutes"):
+            assert not el.ran_day(cell), cell
+            assert el.parse_miles(cell) is None, cell
+
+    def test_the_run_beside_a_walk_still_counts(self):
+        assert el.parse_miles("3 miles, 2 miles hiked") == 3
+        assert el.parse_miles("6 mile run\n4 miles walking") == 6
+        assert el.parse_miles("Recovery run-1 mile Hike 2.75 mile") == 1
+
+    def test_walk_run_intervals_keep_their_minutes(self):
+        assert el.ran_day("1 km walk-run intervals= 59 mins")
+        assert el.parse_minutes("1 km walk-run intervals= 59 mins") == 59

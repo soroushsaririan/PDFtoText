@@ -22,6 +22,18 @@ RAN_RE = re.compile(r"\b(ran|run|jog)", re.I)
 # immediately before the word for the activity, which is how most of the
 # study's logs record a run and how none of them record anything else.
 RUN_DISTANCE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:miles?|mi)?\s*(?:run\w*|ran\b|jog\w*)", re.I)
+# Walking and hiking share the running column and the running units
+# ("5 miles walking", "Walk 4 km", "3 miles, 2 miles hiked"). The whole
+# phrase is cut out before parsing, so what is left of the cell is the run,
+# if there was one. A distance after "run-" is the run's ("Recovery run-1
+# mile Hike 2.75 mile").
+_DISTANCE_UNIT = r"(?:miles?|mi|km|minutes|minute|mins|min)\b"
+_WALK_WORD = r"(?:walk|hike|hiking|hiked)\w*"
+WALK_PHRASE_RE = re.compile(
+    rf"(?<!run-)(?<!run )\b\d+(?:\.\d+)?\s*(?:{_DISTANCE_UNIT})?\s*{_WALK_WORD}"
+    rf"|(?:light |fast )?{_WALK_WORD}\s*-?\s*(?:\d+(?:\.\d+)?\s*(?:{_DISTANCE_UNIT})?)?",
+    re.I,
+)
 CROSS_TRAINING_RE = re.compile(r"\b(bike|biking|bicycl|cycl|swim|swam|yoga|elliptical|row|lift)", re.I)
 MINUTES_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:minutes|minute|mins|min)\b", re.I)
 HOURS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:hours|hour|hrs|hr)\b", re.I)
@@ -38,7 +50,7 @@ def parse_miles(text):
     """
     if text is None:
         return None
-    text = str(text)
+    text = WALK_PHRASE_RE.sub(" ", str(text))
     # A distance attached to the word "run" is the one figure in the cell
     # that can only be running, so it wins over a loose "<n> miles" --
     # "8.5 run, 15 bike" is 8.5 miles of running.
@@ -78,7 +90,7 @@ def ran_day(text):
     """
     if text is None:
         return False
-    text = str(text).strip()
+    text = WALK_PHRASE_RE.sub(" ", str(text)).strip()
     if not text:
         return False
     if RAN_RE.search(text) or RUN_DISTANCE_RE.search(text):
@@ -98,7 +110,7 @@ def parse_minutes(text):
     """
     if text is None:
         return None
-    text = str(text)
+    text = WALK_PHRASE_RE.sub(" ", str(text))
     if CROSS_TRAINING_RE.search(text):
         return None
     total = sum(float(m) * 60 for m in HOURS_RE.findall(text))
