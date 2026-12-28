@@ -85,7 +85,7 @@ def load(path, judge):
 def rate(rows):
     hits, n = int(rows["pass"].sum()), len(rows)
     lo, hi = wilson(hits, n)
-    return f"<b>{hits / n:.0%}</b> ({hits}/{n})<div class=ci>95% CI {lo:.0f}–{hi:.0f}%</div>" if n else "—"
+    return f"{hits / n:.0%} ({hits}/{n})<br><span style=\"white-space: nowrap\">95% CI {lo:.0f}–{hi:.0f}%</span>" if n else "—"
 
 
 def excerpt(prompt, keep):
@@ -111,8 +111,8 @@ def sample(rows, style):
                          if re.match(r"\s*\d\.\s*(VALUE|TEXT AS WRITTEN)", l)), text)
         if len(text) > 150:
             text = text[:147].rsplit(" ", 1)[0] + "…"
-        out.append(f'<span class="{tag.lower()}">{tag}:</span> truth <b>{html.escape(str(r.ground_truth))}</b> '
-                   f'→ “{html.escape(text.strip())}”')
+        out.append(f'{tag}: truth "{html.escape(str(r.ground_truth))}", '
+                   f'output "{html.escape(text.strip())}"')
     return "<br><br>".join(out)
 
 
@@ -129,51 +129,47 @@ def table(df, style):
             what = f"Asks for fixed numbered fields; the value line is scored. Extracts {prompts._SUBJECT[kind]}."
             keep = [l.split(":")[0] for l in prompts._FIELDS[kind]]
         body.append(
-            f"<tr><td><b>{name}</b><div class=ci>{examples}</div></td>"
+            f"<tr><td>{name}<br>({examples})</td>"
             f"<td>{html.escape(what)}</td>"
             f"<td class=prompt>{excerpt(prompt, keep)}</td>"
             f"<td>{rate(rows)}</td>"
             f"<td class=samp>{sample(rows, style)}</td></tr>")
-    body.append(f"<tr class=total><td><b>All</b></td><td colspan=2>Same 34 fields, one read each</td>"
+    body.append(f"<tr><td>All</td><td colspan=2>Same 34 fields, one read each</td>"
                 f"<td>{rate(df)}</td><td></td></tr>")
-    return ("<table><thead><tr><th>Prompt type / ID</th><th>"
+    return ("<table><thead><tr><th>Field type</th><th>"
             f"{'Descriptive' if style == 'descriptive' else 'Discriminative'} prompt</th>"
-            "<th>Sample prompt</th><th>Accuracy report</th><th>Sample of accuracy (output / score)</th>"
+            "<th>Sample prompt</th><th>Accuracy</th><th>Sample outputs</th>"
             "</tr></thead><tbody>" + "".join(body) + "</tbody></table>")
 
 
 def page(desc, disc, answer_rate):
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>Prompt Style Report</title>
 <style>
-@page {{ size: 17in 11in; margin: 0.45in; }}
-body {{ font: 9.5pt/1.35 -apple-system, Helvetica, sans-serif; color: #111; margin: 0; }}
-h1 {{ font-size: 16pt; margin: 0 0 2px; }}
-.sub {{ color: #555; margin-bottom: 12px; }}
-.cols {{ display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }}
-h2 {{ font-size: 12.5pt; margin: 0 0 6px; }}
-table {{ width: 100%; border-collapse: collapse; table-layout: fixed; }}
-th {{ text-align: left; font-size: 8.5pt; border-bottom: 1.5px solid #111; padding: 4px; vertical-align: bottom; }}
-th:nth-child(1) {{ width: 13%; }} th:nth-child(2) {{ width: 19%; }} th:nth-child(3) {{ width: 27%; }}
-th:nth-child(4) {{ width: 13%; }} th:nth-child(5) {{ width: 28%; }}
-td {{ padding: 6px 4px; vertical-align: top; border-bottom: 1px solid #ddd; }}
-td.prompt {{ font: 7.5pt/1.3 Menlo, monospace; color: #333; }}
-td.samp {{ font-size: 8.5pt; }}
-.ci {{ color: #777; font-size: 7.5pt; }}
-.pass {{ color: #1a7f37; font-weight: 600; }} .fail {{ color: #b42318; font-weight: 600; }}
-tr.total td {{ border-top: 1.5px solid #111; border-bottom: none; }}
-.foot {{ margin-top: 14px; color: #444; font-size: 8.5pt; }}
+@page {{ size: 11in 8.5in; margin: 0.8in 1in; }}
+body {{ font: 11pt/1.3 "Times New Roman", Times, serif; color: #000; margin: 0; }}
+h1 {{ font-size: 14pt; font-weight: bold; margin: 0 0 6pt; }}
+h2 {{ font-size: 12pt; font-weight: bold; margin: 14pt 0 6pt; page-break-after: avoid; }}
+p {{ margin: 0 0 8pt; }}
+table {{ width: 100%; border-collapse: collapse; table-layout: fixed; page-break-inside: auto; }}
+tr {{ page-break-inside: avoid; }}
+th, td {{ border: 0.5pt solid #000; padding: 3pt 5pt; vertical-align: top; text-align: left; }}
+th {{ font-weight: bold; }}
+th:nth-child(1) {{ width: 12%; }} th:nth-child(2) {{ width: 17%; }} th:nth-child(3) {{ width: 33%; }}
+th:nth-child(4) {{ width: 12%; }} th:nth-child(5) {{ width: 26%; }}
+td.prompt, td.samp {{ font-size: 10pt; }}
 </style></head><body>
-<h1>Prompt styles for reading handwritten form fields</h1>
-<div class="sub">Qwen2.5-VL-7B (4-bit, local) · 34 real hand-checked fields from participant forms · same cropped field image for both styles · one read per field</div>
-<div class="cols">
-<div><h2>Task 1: Descriptive prompts</h2>{table(desc, "descriptive")}</div>
-<div><h2>Task 2: Discriminative prompts</h2>{table(disc, "discriminative")}</div>
-</div>
-<div class="foot">
-For reference on the same 34 fields, the plain “answer only” prompt scored {answer_rate}.
+<h1>Prompt Styles for Reading Handwritten Form Fields</h1>
+<p>Model: Qwen2.5-VL-7B (4-bit, run locally). Sample: 34 real hand-checked fields from participant forms.
+Both styles read the same cropped field image, once per field.</p>
+<h2>Task 1: Descriptive Prompts</h2>
+{table(desc, "descriptive")}
+<h2>Task 2: Discriminative Prompts</h2>
+{table(disc, "discriminative")}
+<div style="page-break-inside: avoid"><h2>Notes</h2>
+<p>For reference, on the same 34 fields the plain "answer only" prompt scored {answer_rate}.
 Descriptive replies give no value line, so a pass means the value they name matches the hand-checked answer.
-Yes/No fields are not in this sample. Small sample: treat the intervals, not the point estimates, as the result.
-</div>
+Yes/No fields are not in this sample. The sample is small, so the confidence intervals, not the point
+estimates, are the result.</p></div>
 </body></html>"""
 
 
