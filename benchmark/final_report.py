@@ -1,6 +1,6 @@
 """Final project report: how the forms are read, how well, and what the study data says.
 
-    ./.venv/bin/python benchmark/final_report.py --out-dir outputs_real_page \
+    ./.venv/bin/python benchmark/final_report.py --out-dir outputs_real_rerun \
         --scored benchmark/real_ground_truth_sample_scored_page_v3.xlsx \
         --baseline benchmark/real_ground_truth_sample_scored_mlx_answer_none.xlsx \
         --pdf ~/Downloads/Handwriting_Final_Report.pdf
@@ -129,10 +129,15 @@ def log_key_in_run(out_dir, key_path):
 
 def limitations_section(story, st, new, log_scores, run_hits, run_total):
     story.append(Paragraph("3. Known limitations", st["h"]))
+    if (run_hits, run_total) == (log_scores["hits"], log_scores["total"]):
+        log_match = (f"{run_hits} of {run_total} match, both when the pages are read on their own and on the "
+                     "rows the study run kept.")
+    else:
+        log_match = (f"{log_scores['hits']} of {log_scores['total']} match when the pages are read on their own, "
+                     f"{run_hits} of {run_total} on the rows the study run kept.")
     log_note = ("Weekly totals (days exercised, exercises per session, days ran, mileage) were checked by hand "
                 f"on {log_scores['pages']} log pages, typed, handwritten, sideways and a directions page: "
-                f"{log_scores['hits']} of {log_scores['total']} match when the pages are read on their own, "
-                f"{run_hits} of {run_total} on the rows the study run kept. Rows are sometimes read one line "
+                f"{log_match} Rows are sometimes read one line "
                 "off, and an empty \"number of exercises\" cell is sometimes filled by counting the exercise "
                 "types listed beside it; totals mostly survive, but a single day's entry should not be trusted "
                 "alone. The page-type and rotation call has no ground truth beyond these pages.")

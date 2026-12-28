@@ -1,6 +1,6 @@
 """Score Exercise Log reading against weekly totals checked by hand.
 
-    ./.venv/bin/python benchmark/score_log_reader.py --pages-dir outputs_real_page/rendered_pages
+    ./.venv/bin/python benchmark/score_log_reader.py --pages-dir outputs_real_rerun/rendered_pages
 
 The key (benchmark/log_ground_truth.json, not committed: it holds participant
 values) lists rendered log pages and the weekly totals a person read off
