@@ -145,26 +145,29 @@ def table(df, style):
 def page(desc, disc, answer_rate):
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>Prompt Style Report</title>
 <style>
-@page {{ size: 11in 8.5in; margin: 0.8in 1in; }}
-body {{ font: 11pt/1.3 "Times New Roman", Times, serif; color: #000; margin: 0; }}
+@page {{ size: 17in 11in; margin: 0.5in; }}
+body {{ font: 10pt/1.25 "Times New Roman", Times, serif; color: #000; margin: 0; }}
+.cols {{ display: grid; grid-template-columns: 1fr 1fr; gap: 0.3in; }}
 h1 {{ font-size: 14pt; font-weight: bold; margin: 0 0 6pt; }}
-h2 {{ font-size: 12pt; font-weight: bold; margin: 14pt 0 6pt; page-break-after: avoid; }}
+h2 {{ font-size: 12pt; font-weight: bold; margin: 10pt 0 6pt; page-break-after: avoid; }}
 p {{ margin: 0 0 8pt; }}
 table {{ width: 100%; border-collapse: collapse; table-layout: fixed; page-break-inside: auto; }}
 tr {{ page-break-inside: avoid; }}
 th, td {{ border: 0.5pt solid #000; padding: 3pt 5pt; vertical-align: top; text-align: left; }}
 th {{ font-weight: bold; }}
-th:nth-child(1) {{ width: 12%; }} th:nth-child(2) {{ width: 17%; }} th:nth-child(3) {{ width: 33%; }}
-th:nth-child(4) {{ width: 12%; }} th:nth-child(5) {{ width: 26%; }}
-td.prompt, td.samp {{ font-size: 10pt; }}
+th:nth-child(1) {{ width: 12%; }} th:nth-child(2) {{ width: 16%; }} th:nth-child(3) {{ width: 31%; }}
+th:nth-child(4) {{ width: 15%; }} th:nth-child(5) {{ width: 26%; }}
+td.prompt, td.samp {{ font-size: 9.5pt; }}
 </style></head><body>
 <h1>Prompt Styles for Reading Handwritten Form Fields</h1>
 <p>Model: Qwen2.5-VL-7B (4-bit, run locally). Sample: 34 real hand-checked fields from participant forms.
 Both styles read the same cropped field image, once per field.</p>
-<h2>Task 1: Descriptive Prompts</h2>
-{table(desc, "descriptive")}
-<h2>Task 2: Discriminative Prompts</h2>
-{table(disc, "discriminative")}
+<div class="cols">
+<div><h2>Task 1: Descriptive Prompts</h2>
+{table(desc, "descriptive")}</div>
+<div><h2>Task 2: Discriminative Prompts</h2>
+{table(disc, "discriminative")}</div>
+</div>
 <div style="page-break-inside: avoid"><h2>Notes</h2>
 <p>For reference, on the same 34 fields the plain "answer only" prompt scored {answer_rate}.
 Descriptive replies give no value line, so a pass means the value they name matches the hand-checked answer.
